@@ -191,7 +191,6 @@ export function useFramePlayer({video, audio, fps, totalFrames, segments, onErro
     frameLocked: !playing && presentedFrame === currentFrame,
     seekToFrame,
     stepFrames,
-    play,
     pause,
     togglePlay,
   };

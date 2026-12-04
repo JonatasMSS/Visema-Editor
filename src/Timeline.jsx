@@ -18,7 +18,7 @@ const ICONS = {
   fit: <path d="M2.5 6V3h3M10.5 3h3v3M13.5 10v3h-3M5.5 13h-3v-3" />,
 };
 
-export function TimelineIcon({name}) {
+function TimelineIcon({name}) {
   return <svg className="tl-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">{ICONS[name]}</svg>;
 }
 

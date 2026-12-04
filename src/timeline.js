@@ -4,7 +4,7 @@
 export const DEFAULT_FPS = 25;
 
 let lastId = 0;
-export const createSegmentId = () => `seg-${++lastId}`;
+const createSegmentId = () => `seg-${++lastId}`;
 
 export const frameToTime = (frame, fps) => frame / fps;
 
