@@ -7,25 +7,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {datasetRoot, historyDir, labelsDir, textDir, tokenizerFiles, videoDir} from './config.mjs';
+import {mapLimit} from './dataset.mjs';
 import {csvFiles, loadTokenizer, normalizeTranscript, parseRow, readCsv, writeCsv} from './labels.mjs';
 import {probeVideo} from './media.mjs';
 
 const check = process.argv.includes('--check');
 const prune = process.argv.includes('--prune');
 const folder = path.basename(videoDir);
-
-async function mapLimit(items, limit, task) {
-  const results = new Array(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await task(items[index]);
-    }
-  };
-  await Promise.all(Array.from({length: limit}, worker));
-  return results;
-}
 
 const exists = (file) => fs.access(file).then(() => true, () => false);
 

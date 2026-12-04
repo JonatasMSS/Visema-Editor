@@ -3,29 +3,20 @@ import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {datasetRoot, historyDir, labelsDir, root, textDir, tokenizerFiles, trashDir, videoDir} from './config.mjs';
+import {dataset, datasetRoot, historyDir, labelsDir, root, textDir, tokenizerFiles, trashDir, videoDir} from './config.mjs';
+import {pathsFor, replaceFile, snapshot} from './dataset.mjs';
 import {createLabelsStore, loadTokenizer, normalizeTranscript} from './labels.mjs';
 import {probeVideo} from './media.mjs';
 import {createProgressStore} from './progress.mjs';
 
 const production = process.argv.includes('--production');
 const port = Number(process.env.PORT || 4173);
-const idPattern = /^segmento_\d+$/;
 const busy = new Set();
-const progress = createProgressStore(path.join(datasetRoot, '.progress.json'));
+const progress = createProgressStore(dataset.progressFile);
 const labels = createLabelsStore(labelsDir, {folder: path.basename(videoDir)});
 const app = express();
 
 app.use(express.json({limit: '2mb'}));
-
-function pathsFor(id) {
-  if (!idPattern.test(id)) throw new Error('Identificador inválido.');
-  return {
-    video: path.join(videoDir, `${id}.mp4`),
-    audio: path.join(videoDir, `${id}.wav`),
-    text: path.join(textDir, `${id}.txt`),
-  };
-}
 
 function run(command, args) {
   return new Promise((resolve, reject) => {
@@ -87,18 +78,6 @@ async function renderMedia(input, output, ranges, kind) {
   await run('ffmpeg', args);
 }
 
-// Copia o trio e, se houver, a linha do segmento nos labels, num CSV com o nome do original.
-async function snapshot(id, files, destinationRoot, label) {
-  const stamp = new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-');
-  const destination = path.join(destinationRoot, stamp, id);
-  await fs.mkdir(destination, {recursive: true});
-  for (const file of Object.values(files)) {
-    if (existsSync(file)) await fs.copyFile(file, path.join(destination, path.basename(file)));
-  }
-  if (label) await fs.writeFile(path.join(destination, path.basename(label.file)), `${label.line}\n`, 'utf8');
-  return destination;
-}
-
 // O modelo só é carregado no primeiro salvamento; uma falha permite tentar de novo.
 let tokenizer = null;
 function tokenize(text) {
@@ -107,19 +86,6 @@ function tokenize(text) {
     throw new Error(`Não foi possível carregar o SentencePiece (${tokenizerFiles.model}): ${error.message}`);
   });
   return tokenizer.then((encode) => encode(text));
-}
-
-async function replaceFile(temporary, target) {
-  const old = `${target}.replacing`;
-  await fs.rm(old, {force: true});
-  await fs.rename(target, old);
-  try {
-    await fs.rename(temporary, target);
-    await fs.rm(old, {force: true});
-  } catch (error) {
-    if (!existsSync(target)) await fs.rename(old, target);
-    throw error;
-  }
 }
 
 app.get('/api/clips', async (request, response, next) => {
@@ -158,7 +124,7 @@ app.get('/api/clips', async (request, response, next) => {
 
 app.get('/api/clips/:id', async (request, response, next) => {
   try {
-    const files = pathsFor(request.params.id);
+    const files = pathsFor(dataset, request.params.id);
     if (!existsSync(files.video) || !existsSync(files.audio) || !existsSync(files.text)) {
       return response.status(404).json({error: 'Clipe incompleto ou inexistente.'});
     }
@@ -174,7 +140,7 @@ app.get('/api/clips/:id', async (request, response, next) => {
 
 app.get('/media/:id/:kind', (request, response, next) => {
   try {
-    const files = pathsFor(request.params.id);
+    const files = pathsFor(dataset, request.params.id);
     const file = request.params.kind === 'video' ? files.video : request.params.kind === 'audio' ? files.audio : null;
     if (!file) return response.status(404).end();
     response.sendFile(file);
@@ -187,7 +153,7 @@ app.post('/api/clips/:id/save', async (request, response, next) => {
   busy.add(id);
   const temporary = [];
   try {
-    const files = pathsFor(id);
+    const files = pathsFor(dataset, id);
     if (!existsSync(files.video) || !existsSync(files.audio) || !existsSync(files.text)) {
       return response.status(404).json({error: 'Clipe incompleto ou inexistente.'});
     }
@@ -239,7 +205,7 @@ app.post('/api/clips/:id/save', async (request, response, next) => {
 app.put('/api/clips/:id/done', async (request, response, next) => {
   try {
     const id = request.params.id;
-    const files = pathsFor(id);
+    const files = pathsFor(dataset, id);
     if (typeof request.body?.done !== 'boolean') throw new Error('Informe "done" como verdadeiro ou falso.');
     if (!existsSync(files.video)) return response.status(404).json({error: 'Clipe inexistente.'});
     const doneAt = await progress.setDone(id, request.body.done);
@@ -250,7 +216,7 @@ app.put('/api/clips/:id/done', async (request, response, next) => {
 app.delete('/api/clips/:id', async (request, response, next) => {
   try {
     const id = request.params.id;
-    const files = pathsFor(id);
+    const files = pathsFor(dataset, id);
     if (busy.has(id)) return response.status(409).json({error: 'Este clipe está sendo processado.'});
     if (!Object.values(files).some(existsSync)) return response.status(404).json({error: 'Clipe inexistente.'});
     const destination = await snapshot(id, files, trashDir, await labels.find(id));
