@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {removeTranscriptForRange} from './editor.js';
+import {removeTranscriptForRange} from './transcript.js';
 import Timeline from './Timeline.jsx';
 import {
   DEFAULT_FPS,

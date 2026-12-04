@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {removeTranscriptForRange} from './editor.js';
+import {removeTranscriptForRange} from './transcript.js';
 
 test('remove as palavras proporcionais ao intervalo cortado', () => {
   assert.equal(
