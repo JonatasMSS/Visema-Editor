@@ -17,20 +17,30 @@ const fileName = /^(segmento_\d+)\.(mp4|wav|txt)$/;
 
 export const sameHashes = (a, b) => kinds.every((kind) => a[kind] === b[kind]);
 export const isDeleted = (hashes) => kinds.every((kind) => hashes[kind] === null);
+// Arquivo ausente só vale como exclusão do trio inteiro. Um arquivo faltando sozinho viraria a
+// exclusão do arquivo válido do coordenador.
+const isPartial = (hashes) => !isDeleted(hashes) && kinds.some((kind) => hashes[kind] === null);
 const clipNumber = (id) => Number(id.slice('segmento_'.length));
 const inRanges = (ranges, id) => ranges.some(({from, to}) => clipNumber(id) >= clipNumber(from) && clipNumber(id) <= clipNumber(to));
 const kindPath = (dataset, id, kind) => path.join(kind === 'txt' ? dataset.textDir : dataset.videoDir, `${id}.${kind}`);
+const isMissing = (error) => error.code === 'ENOENT' || error.code === 'ENOTDIR';
+export const listIds = (ids) => (ids.length > 20 ? `${ids.slice(0, 20).join(', ')} e mais ${ids.length - 20}` : ids.join(', '));
 
 export async function hashFile(file) {
   const hash = createHash('sha256');
   try {
     for await (const chunk of createReadStream(file)) hash.update(chunk);
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
+    if (isMissing(error)) return null;
     throw error;
   }
   return hash.digest('hex');
 }
+
+const listDir = (dir) => fs.readdir(dir).catch((error) => {
+  if (isMissing(error)) return [];
+  throw error;
+});
 
 async function hashClips(dataset, ids) {
   const tasks = ids.flatMap((id) => kinds.map((kind) => [id, kind]));
@@ -43,11 +53,7 @@ async function hashClips(dataset, ids) {
 async function listClipIds(dataset) {
   const ids = new Set();
   for (const dir of [dataset.videoDir, dataset.textDir]) {
-    const names = await fs.readdir(dir).catch((error) => {
-      if (error.code === 'ENOENT') return [];
-      throw error;
-    });
-    for (const name of names) {
+    for (const name of await listDir(dir)) {
       const match = fileName.exec(name);
       if (match) ids.add(match[1]);
     }
@@ -114,6 +120,15 @@ const pad = (value) => String(value).padStart(2, '0');
 const localStamp = (date) => `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
 const changedKinds = (base, result) => kinds.filter((kind) => result[kind] !== null && result[kind] !== base[kind]);
 
+// O editor guarda cada salvamento em .history/<data-e-hora>/<identificador>/.
+async function savedInEditor(historyDir) {
+  const ids = new Set();
+  for (const stamp of await listDir(historyDir)) {
+    for (const id of await listDir(path.join(historyDir, stamp))) ids.add(id);
+  }
+  return ids;
+}
+
 export async function exportPackage({dataset, baseline, assignments, author, out, force = false, now = new Date()}) {
   if (!authorPattern.test(author)) throw new Error(`Nome inválido: "${author}". Use só letras minúsculas, números e hífen.`);
   const ranges = assignments.filter((range) => range.author === author);
@@ -122,22 +137,30 @@ export async function exportPackage({dataset, baseline, assignments, author, out
     throw new Error(`"${author}" não está na divisão de clipes (${known}). Confira a grafia ou use --force.`);
   }
   const ids = Object.keys(baseline.clips).sort();
-  const [found, current, done] = await Promise.all([
+  const [found, current, done, saved] = await Promise.all([
     listClipIds(dataset),
     hashClips(dataset, ids),
     createProgressStore(dataset.progressFile).load(),
+    savedInEditor(dataset.historyDir),
   ]);
   const missing = ids.filter((id) => isDeleted(current[id]));
   if (missing.length > ids.length / 10 && !force) {
     throw new Error(`${missing.length} dos ${ids.length} clipes do baseline não existem em ${dataset.datasetRoot}. `
       + 'O dataset parece incompleto ou não é o certo. Confira DATASET_ROOT ou use --force se as exclusões forem reais.');
   }
+  const incomplete = ids.filter((id) => isPartial(current[id]));
+  if (incomplete.length) {
+    throw new Error(`Clipes com MP4, WAV ou TXT faltando: ${listIds(incomplete)}. Recupere o arquivo que falta `
+      + '(um <arquivo>.replacing na mesma pasta ou a cópia em .history) e exporte de novo.');
+  }
 
+  // Um clipe salvo no editor entra mesmo que tenha voltado ao original, para desfazer no
+  // coordenador a versão que a pessoa mandou antes.
   const clips = {};
   for (const id of ids) {
     const base = baseline.clips[id];
     const doneAt = done[id] ?? null;
-    if (!sameHashes(base, current[id]) || doneAt) clips[id] = {base, result: current[id], doneAt};
+    if (!sameHashes(base, current[id]) || doneAt || saved.has(id)) clips[id] = {base, result: current[id], doneAt};
   }
 
   const dir = path.join(out, `rotulagem-${author}-${localStamp(now)}`);
@@ -167,7 +190,6 @@ export async function exportPackage({dataset, baseline, assignments, author, out
     deleted: count(({result}) => isDeleted(result)),
     reviewed: count(({base, result}) => sameHashes(base, result)),
     outside: entries.map(([id]) => id).filter((id) => !inRanges(ranges, id)),
-    incomplete: entries.filter(([, {result}]) => !isDeleted(result) && kinds.some((kind) => result[kind] === null)).map(([id]) => id),
     notInBaseline: found.filter((id) => !baseline.clips[id]),
     noDoneMarkers: !Object.keys(done).length,
   };
@@ -176,14 +198,19 @@ export async function exportPackage({dataset, baseline, assignments, author, out
 // Decide o que fazer com um clipe do pacote comparando, arquivo a arquivo, o dataset local
 // com as versões conhecidas. current: já está como no pacote. outdated: a mesma pessoa já
 // enviou uma versão mais nova. apply: cada arquivo local é o original, o do pacote ou o que
-// a mesma pessoa enviou antes (inclusive uma importação interrompida no meio).
-// conflict: outra pessoa ou o coordenador mudou o clipe. A versão de outra pessoa que ainda
-// está nos arquivos é sempre conflito, mesmo que seja igual ao original (clipe só revisado).
-export function decide({base, result, local, owner, author, exportedAt}) {
+// o dono no mapa enviou, quando o dono é a mesma pessoa (inclusive numa importação
+// interrompida no meio) ou quando o clipe está em --replace (replace).
+// conflict: outra pessoa ou o coordenador mudou ou revisou o clipe. A versão de outra pessoa
+// que ainda está nos arquivos é sempre conflito, mesmo que seja igual ao original (clipe só
+// revisado). O mesmo vale para um clipe sem dono que o coordenador concluiu (localDone).
+// --replace tira só esses dois casos: uma mudança fora das versões conhecidas continua conflito.
+export function decide({base, result, local, owner, author, exportedAt, localDone = false, replace = false}) {
   if (sameHashes(local, result)) return {action: 'current', kinds: []};
-  if (owner?.author === author && Date.parse(owner.exportedAt) > Date.parse(exportedAt)) return {action: 'outdated', kinds: []};
-  if (owner && owner.author !== author && sameHashes(local, owner.result)) return {action: 'conflict', kinds: []};
-  const known = (kind) => [base[kind], result[kind], owner?.author === author ? owner.result[kind] : undefined];
+  const own = owner?.author === author;
+  if (own && Date.parse(owner.exportedAt) > Date.parse(exportedAt)) return {action: 'outdated', kinds: []};
+  const reviewedByOther = owner ? !own && sameHashes(local, owner.result) : localDone;
+  if (reviewedByOther && !replace) return {action: 'conflict', kinds: []};
+  const known = (kind) => [base[kind], result[kind], own || replace ? owner?.result[kind] : undefined];
   return kinds.every((kind) => known(kind).includes(local[kind]))
     ? {action: 'apply', kinds: kinds.filter((kind) => local[kind] !== result[kind])}
     : {action: 'conflict', kinds: []};
@@ -208,43 +235,72 @@ async function readManifest(packageDir, baseline) {
   for (const [id, clip] of Object.entries(manifest.clips)) {
     if (!baseline.clips[id] || !validHashes(clip?.base) || !sameHashes(clip.base, baseline.clips[id])) throw invalid(`${id} não confere com o baseline`);
     if (!validHashes(clip.result)) throw invalid(`hashes inválidos em ${id}`);
+    if (isPartial(clip.result)) throw invalid(`${id} tem MP4, WAV ou TXT faltando`);
     if (clip.doneAt !== null && Number.isNaN(Date.parse(clip.doneAt))) throw invalid(`data de conclusão inválida em ${id}`);
   }
   return manifest;
 }
 
-// Copia cada arquivo do pacote para um temporário ao lado do destino e confere o hash antes
-// de tocar no dataset. Depois guarda o estado atual em .history (ou .trash, se o resultado
-// é a exclusão) e substitui ou remove só os arquivos que diferem.
-async function applyFiles({dataset, labels, packageDir, id, result, changed}) {
+// O pacote só leva os arquivos diferentes do original. Um arquivo que voltou ao original vem
+// da cópia que o próprio coordenador guardou em .history ou .trash com o mesmo sha256.
+async function sourceOf({dataset, packageDir, id, kind, base, result}) {
+  if (result[kind] !== base[kind]) return path.join(packageDir, 'files', `${id}.${kind}`);
+  for (const root of [dataset.historyDir, dataset.trashDir]) {
+    for (const stamp of await listDir(root)) {
+      const file = path.join(root, stamp, id, `${id}.${kind}`);
+      if (await hashFile(file) === result[kind]) return file;
+    }
+  }
+  throw new Error(`O pacote não traz ${id}.${kind} porque ele voltou ao original, e não há cópia do original em .history nem em .trash.`);
+}
+
+// Copia cada arquivo novo para um temporário ao lado do destino, confere o hash e mede
+// quadros e tokens nos temporários antes de tocar no dataset, então uma falha até aqui deixa
+// o clipe intacto. Depois guarda o estado atual em .history (ou .trash, se o resultado é a
+// exclusão), substitui ou remove só os arquivos que diferem e atualiza a linha dos labels.
+// Devolve false quando o clipe não tem linha nos CSVs.
+async function applyClip({dataset, labels, measure, packageDir, id, base, result, changed}) {
   const files = pathsFor(dataset, id);
   const nonce = `${process.pid}-${Date.now()}`;
   const temporary = {};
   try {
     for (const kind of changed.filter((kind) => result[kind] !== null)) {
+      const source = await sourceOf({dataset, packageDir, id, kind, base, result});
       temporary[kind] = path.join(path.dirname(kindPath(dataset, id, kind)), `.${id}-${nonce}.${kind}`);
-      await fs.copyFile(path.join(packageDir, 'files', `${id}.${kind}`), temporary[kind], fs.constants.COPYFILE_FICLONE);
-      if (await hashFile(temporary[kind]) !== result[kind]) throw new Error(`files/${id}.${kind} não confere com o manifest.`);
+      await fs.copyFile(source, temporary[kind], fs.constants.COPYFILE_FICLONE);
+      if (await hashFile(temporary[kind]) !== result[kind]) throw new Error(`${source} não confere com o manifest.`);
     }
-    await snapshot(id, files, isDeleted(result) ? dataset.trashDir : dataset.historyDir, await labels.find(id));
-    for (const kind of changed) {
-      if (result[kind] === null) await fs.rm(kindPath(dataset, id, kind), {force: true});
-      else await replaceFile(temporary[kind], kindPath(dataset, id, kind));
+    const label = isDeleted(result)
+      ? null
+      : await measure({video: temporary.mp4 ?? files.video, audio: temporary.wav ?? files.audio, text: temporary.txt ?? files.text});
+    if (changed.length) {
+      await snapshot(id, files, isDeleted(result) ? dataset.trashDir : dataset.historyDir, await labels.find(id));
+      for (const kind of changed) {
+        if (result[kind] === null) await fs.rm(kindPath(dataset, id, kind), {force: true});
+        else await replaceFile(temporary[kind], kindPath(dataset, id, kind));
+      }
     }
+    if (!label) {
+      await labels.remove(id);
+      return true;
+    }
+    return Boolean(await labels.update(id, label));
   } finally {
     await Promise.all(Object.values(temporary).map((file) => fs.rm(file, {force: true})));
   }
 }
 
-export async function importPackage({dataset, baseline, assignments, packageDir, measure, check = false, now = new Date()}) {
+export async function importPackage({dataset, baseline, assignments, packageDir, measure, check = false, replace = [], now = new Date()}) {
   const manifest = await readManifest(packageDir, baseline);
-  const {author} = manifest;
+  const {author, exportedAt} = manifest;
   const ranges = assignments.filter((range) => range.author === author);
   const ids = Object.keys(manifest.clips).sort();
   const local = await hashClips(dataset, ids);
   const ledger = await readLedger(dataset.ledgerFile);
   const labels = createLabelsStore(dataset.labelsDir, {folder: path.basename(dataset.videoDir)});
   const progress = createProgressStore(dataset.progressFile);
+  const done = await progress.load();
+  const replacing = new Set(replace);
   const report = {
     author, applied: [], current: [], outdated: [], conflicts: [], errors: [], missingLabels: [],
     outside: ids.filter((id) => !inRanges(ranges, id)),
@@ -252,28 +308,31 @@ export async function importPackage({dataset, baseline, assignments, packageDir,
 
   for (const id of ids) {
     const {result, doneAt} = manifest.clips[id];
+    const base = baseline.clips[id];
     const owner = ledger.clips[id];
-    const decision = decide({base: baseline.clips[id], result, local: local[id], owner, author, exportedAt: manifest.exportedAt});
+    const decision = decide({base, result, local: local[id], owner, author, exportedAt, localDone: Boolean(done[id]), replace: replacing.has(id)});
     if (decision.action === 'conflict') { report.conflicts.push(id); continue; }
     if (decision.action === 'outdated') { report.outdated.push(id); continue; }
     try {
       if (check) {
         for (const kind of decision.kinds.filter((kind) => result[kind] !== null)) {
-          if (await hashFile(path.join(packageDir, 'files', `${id}.${kind}`)) !== result[kind]) throw new Error(`files/${id}.${kind} não confere com o manifest.`);
+          const source = await sourceOf({dataset, packageDir, id, kind, base, result});
+          if (await hashFile(source) !== result[kind]) throw new Error(`${source} não confere com o manifest.`);
         }
       } else {
-        if (decision.action === 'apply') await applyFiles({dataset, labels, packageDir, id, result, changed: decision.kinds});
         // Labels e mapa só ficam para trás se uma execução anterior parou depois dos arquivos.
-        const recorded = owner && sameHashes(owner.result, result);
+        // Com --replace, o clipe de outra pessoa passa para quem mandou o pacote.
+        const recorded = owner && sameHashes(owner.result, result) && (owner.author === author || !replacing.has(id));
         if (decision.action === 'apply' || !recorded) {
-          if (isDeleted(result)) await labels.remove(id);
-          else if (result.mp4 !== null && result.txt !== null) {
-            if (!await labels.update(id, await measure(pathsFor(dataset, id)))) report.missingLabels.push(id);
-          }
+          if (!await applyClip({dataset, labels, measure, packageDir, id, base, result, changed: decision.kinds})) report.missingLabels.push(id);
         }
         if (doneAt) await progress.setDone(id, true, doneAt);
-        if (!recorded) {
-          ledger.clips[id] = {author, exportedAt: manifest.exportedAt, importedAt: now.toISOString(), result};
+        let entry = recorded ? owner : {author, exportedAt, importedAt: now.toISOString(), result};
+        // Um pacote mais novo da mesma pessoa que confirma o estado atual avança a data no mapa.
+        // Sem isso, um pacote intermediário que chegasse depois voltaria uma versão antiga.
+        if (recorded && owner.author === author && Date.parse(exportedAt) > Date.parse(owner.exportedAt)) entry = {...owner, exportedAt};
+        if (entry !== owner) {
+          ledger.clips[id] = entry;
           await writeJsonByClip(dataset.ledgerFile, {}, ledger.clips);
         }
       }

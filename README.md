@@ -350,13 +350,14 @@ A divisão fica em `merge/assignments.json`. Cada faixa inclui as duas pontas e 
 3. O comando cria, na pasta do projeto, a pasta `rotulagem-<nome>-<data>-<hora>` e mostra quantos clipes têm texto editado, mídia cortada, foram excluídos ou só revisados.
 4. Compacte essa pasta em `.zip` e envie ao coordenador pelo Google Drive, por e-mail ou como preferir.
 
-O pacote leva um `manifest.json` com o estado de cada clipe que você tocou e, em `files/`, só os arquivos que mudaram. Um clipe com texto editado ocupa menos de 1 KB. Um clipe cortado leva o MP4 e o WAV novos, perto de 1 MB. O export lê o dataset inteiro para achar as mudanças, inclusive TXTs editados fora do editor, e leva de alguns segundos a poucos minutos.
+O pacote leva um `manifest.json` com o estado de cada clipe que você tocou e, em `files/`, só os arquivos que mudaram. Um clipe que você salvou no editor entra mesmo que tenha voltado ao original, para que o coordenador também desfaça a versão que você mandou antes. Um clipe com texto editado ocupa menos de 1 KB. Um clipe cortado leva o MP4 e o WAV novos, perto de 1 MB. O export lê o dataset inteiro para achar as mudanças, inclusive TXTs editados fora do editor, e leva de alguns segundos a poucos minutos.
 
 O export avisa ou para nestes casos:
 
 - **Clipes fora da sua faixa.** Você alterou ou concluiu clipes de outra pessoa. O pacote é criado, mas confira se foi engano.
 - **Nome fora da divisão.** O comando para, para evitar erros de digitação como `humbreto`. Use `--force` só se o nome estiver certo.
 - **Dataset incompleto.** Se mais de 10% dos clipes originais não existirem, o comando para. Confira se o `DATASET_ROOT` aponta para o dataset certo. Use `--force` só se as exclusões forem reais.
+- **Clipe incompleto.** Se um clipe tem só parte dos arquivos (falta o MP4, o WAV ou o TXT), o comando para e lista os clipes, mesmo com `--force`. Recupere o arquivo que falta, que pode estar como `<arquivo>.replacing` na mesma pasta ou em `.history`, e exporte de novo. Para descartar o clipe, exclua os três arquivos.
 - **Nenhum clipe concluído.** As primeiras versões do editor não tinham o botão Concluído. Nesse caso só os clipes alterados entram no pacote.
 
 Use `--out <pasta>` para gravar o pacote em outra pasta.
@@ -387,29 +388,34 @@ Para cada pacote, o import mostra quantos clipes foram aplicados e quantos já e
 
 O que o import faz com cada clipe:
 
-- **Aplica** a versão do pacote quando o clipe do coordenador ainda é o original ou a versão que a mesma pessoa enviou antes. Antes de substituir, guarda a versão atual em `.history` (ou em `.trash`, se o pacote exclui o clipe), como o editor faz. Depois atualiza a linha do CSV de labels, marca o clipe como concluído com a data em que a pessoa concluiu e registra a pessoa no mapa de rotulagem.
+- **Aplica** a versão do pacote quando o clipe do coordenador ainda é o original ou a versão que a mesma pessoa enviou antes. Antes de substituir, mede quadros e tokens da versão nova e guarda a versão atual em `.history` (ou em `.trash`, se o pacote exclui o clipe), como o editor faz. Se a medição falhar, por exemplo sem o FFprobe, o clipe vira erro e não é alterado. Depois atualiza a linha do CSV de labels, marca o clipe como concluído com a data em que a pessoa concluiu e registra a pessoa no mapa de rotulagem.
 - **Não faz nada** quando o clipe já está igual ao do pacote. Importar o mesmo pacote duas vezes não altera nenhum arquivo.
+- **Volta ao original** um clipe que a pessoa desfez no editor. O pacote não leva esses arquivos, porque são os originais. O import usa a cópia do original que o próprio coordenador guardou em `.history` ou `.trash`, conferida pelo sha256. Sem essa cópia, o clipe vira erro e não é alterado.
 - **Ignora** a versão de um pacote mais antigo quando a mesma pessoa já mandou uma mais nova.
 - **Nunca desmarca** um clipe concluído.
 - **Confere o sha256** de cada arquivo do pacote antes de usá-lo. Um arquivo danificado, por exemplo num download incompleto, vira erro e o clipe não é alterado.
 
 O pacote inteiro é recusado quando foi gerado com outro `merge/baseline.json`. Se o import parar no meio (falta de energia, Ctrl+C), rode o mesmo comando de novo. Ele termina o que faltou.
 
-Se o coordenador também rotula, ele exporta o próprio pacote e o importa no próprio dataset, como os outros. Os clipes aparecem como já presentes e o import só registra o nome dele no mapa.
+Se o coordenador também rotula no mesmo dataset em que junta os pacotes, ele exporta o próprio pacote e o importa no próprio dataset antes de importar os pacotes dos outros. Repita isso antes de cada nova leva de pacotes. Os clipes dele aparecem como já presentes e o import só registra o nome dele no mapa. Sem esse passo, um clipe que ele editou ou concluiu aparece como conflito quando outro pacote o traz.
 
 ### Conflitos
 
-Conflito quer dizer que o clipe no dataset do coordenador já foi mudado por outra pessoa (por outro pacote ou pelo próprio coordenador) e o pacote traz uma versão diferente. Também é conflito quando outra pessoa só tinha marcado o clipe como concluído. Em todos os casos, duas pessoas trabalharam no mesmo clipe. O import não mexe no clipe e mostra o identificador.
+Conflito quer dizer que o clipe no dataset do coordenador já foi mudado por outra pessoa (por outro pacote ou pelo próprio coordenador) e o pacote traz uma versão diferente. Também é conflito quando outra pessoa só tinha marcado o clipe como concluído, ou quando o coordenador concluiu o clipe no próprio dataset sem ter importado o próprio pacote. Em todos os casos, duas pessoas trabalharam no mesmo clipe. O import não mexe no clipe e mostra o identificador.
 
 #### Resolver um conflito
 
 1. Compare as duas versões. A atual abre no editor. A do pacote está em `files/` dentro da pasta do pacote, só com os arquivos que mudaram.
 2. Para manter a versão atual, não faça nada. O conflito volta a aparecer sempre que esse pacote for importado, e o import continua pulando o clipe.
-3. Para ficar com a versão do pacote:
-   1. Feche o editor.
-   2. Ache a pasta mais antiga do clipe em `dataset_root/.history` (ou em `.trash`, se ele foi excluído). Ela guarda a versão de antes do primeiro import, ou seja, a original.
-   3. Copie o MP4 e o WAV para `ptbr/ptbr_video_seg24s` e o TXT para `ptbr/ptbr_text_seg24s`. Se o clipe tinha sido excluído, recoloque também a linha do CSV, como em [Restauração manual](#restauração-manual).
-   4. Importe esse pacote de novo. Com o clipe de volta ao original, o import aplica a versão do pacote e o mapa passa a apontar para a nova pessoa. A partir daí, quem mostra o conflito é o pacote da outra pessoa.
+3. Para ficar com a versão do pacote, feche o editor e importe o pacote de novo com `--replace` e os identificadores, separados por vírgula. Use `--replace` com um pacote por vez.
+
+   ```bash
+   npm run import -- ../pacotes/rotulagem-khatly-20261205-1030 --replace segmento_01234,segmento_01240
+   ```
+
+   Nesses clipes, a versão da outra pessoa passa a contar como conhecida, como o original. O import aplica a versão do pacote e guarda a anterior em `.history`, inclusive quando a outra pessoa só tinha revisado o clipe (concluído sem mudar nada) ou quando foi o coordenador quem o concluiu. Restaurar o original não resolvia esse caso, porque o clipe revisado já é o original. O mapa passa a apontar para a pessoa do pacote e a marca de concluído fica. A partir daí, quem mostra o conflito é o pacote da outra pessoa.
+
+Se o próprio coordenador mudou os arquivos do clipe, o conflito continua mesmo com `--replace`, porque essa versão não está em nenhum pacote. Importe antes o pacote do coordenador, como em [O que o coordenador faz](#o-que-o-coordenador-faz), ou volte o clipe ao original com a cópia mais antiga em `.history`, como em [Restauração manual](#restauração-manual).
 
 ### Mapa de rotulagem e `npm run status`
 
@@ -497,7 +503,7 @@ PORT=5000 npm run dev
 | `npm run labels` | Reprocessa os CSVs de labels (`--check`, `--prune`) |
 | `npm run baseline` | Grava `merge/baseline.json` a partir do dataset original (`--force` para regravar) |
 | `npm run export -- --author <nome>` | Cria o pacote com a sua rotulagem (`--out`, `--force`) |
-| `npm run import -- <pacote>...` | Aplica pacotes no dataset do coordenador (`--check` só simula) |
+| `npm run import -- <pacote>...` | Aplica pacotes no dataset do coordenador (`--check` só simula, `--replace <id>,...` resolve conflitos a favor do pacote) |
 | `npm run status` | Mostra o andamento de cada pessoa e o mapa de rotulagem |
 
 ## API local
@@ -663,7 +669,7 @@ npm test
 
 O `npm test` encontra sozinho todo arquivo `*.test.js` e `*.test.mjs` do projeto. Os testes confirmam que cortar um intervalo remove as palavras estimadas dentro dele, e cobrem a lógica de quadros: ida e volta tempo → quadro em várias taxas, divisão, exclusão à esquerda/direita, exclusão de bloco, fusão de blocos adjacentes, timecode e régua. Os testes de labels conferem a normalização, comparam a tokenização com uma linha real do CSV original e cobrem a atualização e remoção de linhas, inclusive com gravações simultâneas.
 
-Os testes da junção das rotulagens montam datasets temporários com bytes falsos no lugar da mídia e cobrem o export (texto editado, mídia cortada, exclusão, clipe só concluído, clipes fora da faixa, dataset incompleto) e o import: aplicação com histórico, labels, progresso e mapa, reimportação sem nenhuma alteração, conflito entre duas pessoas, alteração do coordenador preservada, resolução de conflito pelo original, pacote mais novo e mais antigo da mesma pessoa, exclusão para `.trash`, arquivo corrompido, importação interrompida no meio, baseline diferente e datas de conclusão preservadas.
+Os testes da junção das rotulagens montam datasets temporários com bytes falsos no lugar da mídia e cobrem o export (texto editado, mídia cortada, exclusão, clipe só concluído, clipes fora da faixa, dataset incompleto, clipe com arquivo faltando) e o import: aplicação com histórico, labels, progresso e mapa, reimportação sem nenhuma alteração, conflito entre duas pessoas, alteração do coordenador preservada, resolução de conflito pelo original e com `--replace`, clipe concluído pelo coordenador, pacote mais novo e mais antigo da mesma pessoa em qualquer ordem, edição desfeita de volta ao original, falha na medição, exclusão para `.trash`, arquivo corrompido, clipe incompleto no manifest, importação interrompida no meio, baseline diferente e datas de conclusão preservadas.
 
 A precisão quadro a quadro também foi conferida num navegador real com uma cópia isolada de um segmento a 25 fps: os pixels exibidos após setas, arraste e cliques com zoom foram comparados com os quadros extraídos pelo FFmpeg; a reprodução atravessou um trecho removido sem exibir quadros dele; e o MP4 salvo continha exatamente os quadros mantidos.
 
@@ -732,6 +738,8 @@ Não existe limpeza automática. Cada salvamento copia o trio para `.history`, e
 ### Operação não transacional entre os três arquivos
 
 MP4, WAV e TXT são substituídos individualmente. Uma interrupção entre as substituições pode exigir restauração manual.
+
+Se o processo cair entre as duas renomeações de um arquivo, o anterior fica como `<arquivo>.replacing` e o nome original some. O export recusa o clipe incompleto e, no import, o clipe aparece como conflito. Para corrigir, renomeie `<arquivo>.replacing` de volta para o nome original.
 
 ### Processamento local e bloqueio em memória
 

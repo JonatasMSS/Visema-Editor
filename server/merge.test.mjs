@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {datasetPaths} from './config.mjs';
+import {promisify} from 'node:util';
+import {datasetPaths, root} from './config.mjs';
+import {pathsFor, snapshot} from './dataset.mjs';
 import {createLabelsStore} from './labels.mjs';
 import {exportPackage, importPackage, readAssignments, readBaseline, status, writeBaseline} from './merge.mjs';
 import {createProgressStore} from './progress.mjs';
@@ -39,6 +42,11 @@ const progress = (dataset) => createProgressStore(dataset.progressFile).load();
 const labelRow = async (dataset, id) => (await createLabelsStore(dataset.labelsDir, {folder: 'ptbr_video_seg24s'}).find(id))?.line ?? null;
 const ledger = async (dataset) => JSON.parse(await fs.readFile(dataset.ledgerFile, 'utf8')).clips;
 const snapshots = (dir) => fs.readdir(dir).catch(() => []);
+// Como o editor: guarda o trio atual em .history antes de gravar os arquivos novos.
+async function editorSave(dataset, id, contents) {
+  await snapshot(id, pathsFor(dataset, id), dataset.historyDir, null);
+  for (const [kind, content] of Object.entries(contents)) await write(dataset, id, kind, content);
+}
 
 async function contentAndMtimes(dir) {
   const entries = {};
@@ -361,4 +369,158 @@ test('datas de conclusão são mantidas e nunca desmarcadas', async () => {
     [c4]: '2025-12-01T00:00:00.000Z',
     [c5]: '2026-01-02T00:00:00.000Z',
   });
+});
+
+test('um pacote intermediário que chega depois do mais novo da mesma pessoa é ignorado', async () => {
+  const ctx = await setup();
+  const alice = await ctx.dataset('alice');
+  await write(alice, c1, 'txt', 'VERSÃO A');
+  const first = await ctx.exportFrom(alice, 'alice');
+  await write(alice, c1, 'txt', 'VERSÃO B');
+  const second = await ctx.exportFrom(alice, 'alice');
+  await write(alice, c1, 'txt', 'VERSÃO A');
+  const third = await ctx.exportFrom(alice, 'alice');
+
+  const coordinator = await ctx.dataset('coordenador');
+  await ctx.importInto(coordinator, first.dir);
+  assert.deepEqual((await ctx.importInto(coordinator, third.dir)).current, [c1]);
+  const late = await ctx.importInto(coordinator, second.dir);
+  assert.deepEqual({applied: late.applied, outdated: late.outdated}, {applied: [], outdated: [c1]});
+  assert.equal(await read(coordinator, c1, 'txt'), 'VERSÃO A');
+});
+
+test('a exportação para e lista os clipes com só parte dos arquivos, mesmo com --force', async () => {
+  const ctx = await setup();
+  const alice = await ctx.dataset('alice');
+  await write(alice, c1, 'txt', 'TEXTO CORRIGIDO');
+  await fs.rm(fileOf(alice, c2, 'wav'));
+  await fs.rm(fileOf(alice, c4, 'txt'));
+  await assert.rejects(ctx.exportFrom(alice, 'alice'), new RegExp(`${c2}, ${c4}`));
+  await assert.rejects(ctx.exportFrom(alice, 'alice', {force: true}), new RegExp(`${c2}, ${c4}`));
+  assert.deepEqual(await snapshots(path.join(ctx.dir, 'pacotes')), []);
+});
+
+test('pacote com clipe incompleto é recusado inteiro e não apaga o arquivo do coordenador', async () => {
+  const ctx = await setup();
+  const alice = await ctx.dataset('alice');
+  await write(alice, c1, 'txt', 'TEXTO CORRIGIDO');
+  await markDone(alice, c2, '2026-01-01T09:00:00.000Z');
+  const {dir} = await ctx.exportFrom(alice, 'alice');
+  const manifest = await manifestOf(dir);
+  manifest.clips[c2].result.wav = null;
+  await fs.writeFile(path.join(dir, 'manifest.json'), JSON.stringify(manifest));
+
+  const coordinator = await ctx.dataset('coordenador');
+  const before = await contentAndMtimes(coordinator.datasetRoot);
+  await assert.rejects(ctx.importInto(coordinator, dir, {check: true}), new RegExp(c2));
+  await assert.rejects(ctx.importInto(coordinator, dir), new RegExp(c2));
+  assert.deepEqual(await contentAndMtimes(coordinator.datasetRoot), before);
+});
+
+async function revertAfterImport(ctx) {
+  const alice = await ctx.dataset('alice');
+  await editorSave(alice, c1, {mp4: 'mp4 cortado', txt: 'TEXTO CORTADO'});
+  const edited = await ctx.exportFrom(alice, 'alice');
+  const coordinator = await ctx.dataset('coordenador');
+  assert.deepEqual((await ctx.importInto(coordinator, edited.dir)).applied, [c1]);
+  await editorSave(alice, c1, {mp4: original(c1).mp4, txt: original(c1).txt});
+  const reverted = await ctx.exportFrom(alice, 'alice');
+  return {coordinator, reverted};
+}
+
+test('uma edição desfeita no editor volta o clipe do coordenador ao original', async () => {
+  const ctx = await setup();
+  const {coordinator, reverted} = await revertAfterImport(ctx);
+
+  const checked = await ctx.importInto(coordinator, reverted.dir, {check: true});
+  assert.deepEqual({applied: checked.applied, errors: checked.errors}, {applied: [c1], errors: []});
+  const report = await ctx.importInto(coordinator, reverted.dir);
+  assert.deepEqual({applied: report.applied, errors: report.errors}, {applied: [c1], errors: []});
+  for (const kind of ['mp4', 'wav', 'txt']) assert.equal(await read(coordinator, c1, kind), original(c1)[kind]);
+  assert.equal(await labelRow(coordinator, c1), `ptbr,ptbr_video_seg24s/${c1}.mp4,${original(c1).mp4.length},${original(c1).txt}`);
+  assert.deepEqual((await ctx.importInto(coordinator, reverted.dir)).current, [c1]);
+});
+
+test('sem cópia do original no coordenador, a edição desfeita vira erro e o clipe fica intacto', async () => {
+  const ctx = await setup();
+  const {coordinator, reverted} = await revertAfterImport(ctx);
+  await fs.rm(coordinator.historyDir, {recursive: true});
+
+  const before = await contentAndMtimes(coordinator.datasetRoot);
+  assert.deepEqual((await ctx.importInto(coordinator, reverted.dir, {check: true})).errors.map(({id}) => id), [c1]);
+  const report = await ctx.importInto(coordinator, reverted.dir);
+  assert.deepEqual({applied: report.applied, errors: report.errors.map(({id}) => id)}, {applied: [], errors: [c1]});
+  assert.deepEqual(await contentAndMtimes(coordinator.datasetRoot), before);
+});
+
+test('uma falha ao medir quadros e tokens deixa arquivos, labels e mapa intactos', async () => {
+  const ctx = await setup();
+  const alice = await ctx.dataset('alice');
+  await write(alice, c1, 'txt', 'TEXTO CORRIGIDO');
+  await write(alice, c2, 'mp4', 'mp4 cortado');
+  await write(alice, c2, 'wav', 'wav cortado');
+  const {dir} = await ctx.exportFrom(alice, 'alice');
+  const coordinator = await ctx.dataset('coordenador');
+
+  const before = await contentAndMtimes(coordinator.datasetRoot);
+  const measure = async () => { throw new Error('ffprobe não encontrado'); };
+  const report = await ctx.importInto(coordinator, dir, {measure});
+  assert.deepEqual({applied: report.applied, errors: report.errors}, {
+    applied: [],
+    errors: [{id: c1, message: 'ffprobe não encontrado'}, {id: c2, message: 'ffprobe não encontrado'}],
+  });
+  assert.deepEqual(await contentAndMtimes(coordinator.datasetRoot), before);
+
+  assert.deepEqual((await ctx.importInto(coordinator, dir)).applied, [c1, c2], 'a próxima importação aplica tudo');
+  assert.equal(await labelRow(coordinator, c2), `ptbr,ptbr_video_seg24s/${c2}.mp4,${'mp4 cortado'.length},${original(c2).txt}`);
+});
+
+test('--replace aplica o pacote sobre o clipe que outra pessoa só revisou', async () => {
+  const ctx = await setup();
+  const alice = await ctx.dataset('alice');
+  const bruno = await ctx.dataset('bruno');
+  await markDone(alice, c6, '2026-01-01T09:00:00.000Z');
+  await write(alice, c5, 'txt', 'VERSÃO DA ALICE');
+  await write(bruno, c5, 'txt', 'VERSÃO DO BRUNO');
+  await write(bruno, c6, 'txt', 'VERSÃO DO BRUNO');
+  const fromAlice = await ctx.exportFrom(alice, 'alice');
+  const fromBruno = await ctx.exportFrom(bruno, 'bruno');
+  const coordinator = await ctx.dataset('coordenador');
+  await ctx.importInto(coordinator, fromAlice.dir);
+  await write(coordinator, c5, 'txt', 'O COORDENADOR MUDOU');
+  assert.deepEqual((await ctx.importInto(coordinator, fromBruno.dir)).conflicts, [c5, c6]);
+
+  const report = await ctx.importInto(coordinator, fromBruno.dir, {replace: [c5, c6]});
+  assert.deepEqual({applied: report.applied, conflicts: report.conflicts}, {applied: [c6], conflicts: [c5]},
+    'a mudança do coordenador, fora das versões conhecidas, continua em conflito');
+  assert.equal(await read(coordinator, c6, 'txt'), 'VERSÃO DO BRUNO');
+  assert.equal(await read(coordinator, c5, 'txt'), 'O COORDENADOR MUDOU');
+  assert.equal(await labelRow(coordinator, c6), `ptbr,ptbr_video_seg24s/${c6}.mp4,${original(c6).mp4.length},VERSÃO DO BRUNO`);
+  assert.equal((await ledger(coordinator))[c6].author, 'bruno');
+  assert.deepEqual(await progress(coordinator), {[c6]: '2026-01-01T09:00:00.000Z'});
+  assert.deepEqual((await ctx.importInto(coordinator, fromAlice.dir)).conflicts, [c5, c6], 'o pacote da alice agora é que conflita');
+});
+
+test('um clipe sem dono que o coordenador concluiu é conflito, salvo com --replace', async () => {
+  const ctx = await setup();
+  const alice = await ctx.dataset('alice');
+  await write(alice, c1, 'txt', 'TEXTO DA ALICE');
+  await write(alice, c2, 'txt', 'OUTRO TEXTO DA ALICE');
+  const {dir} = await ctx.exportFrom(alice, 'alice');
+  const coordinator = await ctx.dataset('coordenador');
+  await markDone(coordinator, c1, '2025-12-01T00:00:00.000Z');
+
+  const report = await ctx.importInto(coordinator, dir);
+  assert.deepEqual({applied: report.applied, conflicts: report.conflicts}, {applied: [c2], conflicts: [c1]});
+  assert.equal(await read(coordinator, c1, 'txt'), original(c1).txt);
+  assert.deepEqual((await ctx.importInto(coordinator, dir, {replace: [c1]})).applied, [c1]);
+  assert.equal(await read(coordinator, c1, 'txt'), 'TEXTO DA ALICE');
+  assert.deepEqual(await progress(coordinator), {[c1]: '2025-12-01T00:00:00.000Z'});
+});
+
+test('o import recusa --replace com identificador inválido ou com mais de um pacote', async () => {
+  const cli = path.join(root, 'server', 'merge-cli.mjs');
+  const run = (...args) => promisify(execFile)(process.execPath, [cli, 'import', ...args]);
+  await assert.rejects(run('pacote', '--replace', 'segmento_00001,01234'), {code: 1, stderr: /"01234"/});
+  await assert.rejects(run('pacote-a', 'pacote-b', '--replace', 'segmento_00001'), {code: 1, stderr: /um pacote por vez/});
 });
