@@ -23,10 +23,11 @@ export function createProgressStore(file) {
     }
   }
 
-  function setDone(id, done) {
+  function setDone(id, done, doneAt) {
     const run = queue.then(async () => {
       const current = await load();
-      if (done) current[id] ??= new Date().toISOString();
+      if (Boolean(current[id]) === done) return current[id] ?? null;
+      if (done) current[id] = doneAt ?? new Date().toISOString();
       else delete current[id];
       const temporary = `${file}.${process.pid}.tmp`;
       await fs.writeFile(temporary, `${JSON.stringify({done: current}, null, 2)}\n`, 'utf8');
