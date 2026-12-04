@@ -497,14 +497,15 @@ O status `409` indica que o mesmo segmento já está sendo processado.
 ├── index.html             # entrada HTML
 ├── package.json           # dependências e scripts
 ├── package-lock.json      # versões das dependências
-├── server.mjs             # API, FFmpeg, histórico e servidor
-├── config.mjs             # caminhos do dataset e do tokenizer
-├── media.mjs              # leitura de duração e quadros com ffprobe
-├── labels.mjs             # tokenização e edição das linhas dos CSVs
-├── labels.test.mjs        # testes de tokenização e dos CSVs
-├── rebuild-labels.mjs     # reprocessamento em lote (npm run labels)
-├── progress.mjs           # registro de segmentos concluídos (.progress.json)
-├── progress.test.mjs      # testes do registro de progresso
+├── server/
+│   ├── index.mjs          # API, FFmpeg, histórico e servidor
+│   ├── config.mjs         # caminhos do dataset e do tokenizer
+│   ├── media.mjs          # leitura de duração e quadros com ffprobe
+│   ├── labels.mjs         # tokenização e edição das linhas dos CSVs
+│   ├── labels.test.mjs    # testes de tokenização e dos CSVs
+│   ├── rebuild-labels.mjs # reprocessamento em lote (npm run labels)
+│   ├── progress.mjs       # registro de segmentos concluídos (.progress.json)
+│   └── progress.test.mjs  # testes do registro de progresso
 ├── tokenizer/             # SentencePiece unigram5000_pt (.model e _units.txt)
 ├── vite.config.js         # configuração do Vite/React
 ├── src/
@@ -513,8 +514,8 @@ O status `409` indica que o mesmo segmento já está sendo processado.
 │   ├── useFramePlayer.js  # reprodução e busca quadro a quadro (vídeo + WAV)
 │   ├── timeline.js        # operações de blocos em quadros e timecode
 │   ├── timeline.test.js   # testes da lógica de quadros e blocos
-│   ├── editor.js          # operações de intervalos e texto
-│   ├── editor.test.js     # teste da lógica de edição
+│   ├── transcript.js      # remoção proporcional das palavras de um trecho cortado
+│   ├── transcript.test.js # teste da remoção de palavras
 │   ├── main.jsx           # inicialização do React
 │   └── styles.css         # apresentação visual
 ├── dataset_root/          # dados locais; ignorados pelo Git
@@ -527,7 +528,7 @@ O status `409` indica que o mesmo segmento já está sendo processado.
 npm test
 ```
 
-Os testes confirmam que um intervalo interno é retirado da lista de trechos mantidos com as palavras estimadas dentro dele, e cobrem a lógica de quadros: ida e volta tempo → quadro em várias taxas, divisão, exclusão à esquerda/direita, exclusão de bloco, fusão de blocos adjacentes, timecode e régua. Os testes de labels conferem a normalização, comparam a tokenização com uma linha real do CSV original e cobrem a atualização e remoção de linhas, inclusive com gravações simultâneas.
+O `npm test` encontra sozinho todo arquivo `*.test.js` e `*.test.mjs` do projeto. Os testes confirmam que cortar um intervalo remove as palavras estimadas dentro dele, e cobrem a lógica de quadros: ida e volta tempo → quadro em várias taxas, divisão, exclusão à esquerda/direita, exclusão de bloco, fusão de blocos adjacentes, timecode e régua. Os testes de labels conferem a normalização, comparam a tokenização com uma linha real do CSV original e cobrem a atualização e remoção de linhas, inclusive com gravações simultâneas.
 
 A precisão quadro a quadro também foi conferida num navegador real com uma cópia isolada de um segmento a 25 fps: os pixels exibidos após setas, arraste e cliques com zoom foram comparados com os quadros extraídos pelo FFmpeg; a reprodução atravessou um trecho removido sem exibir quadros dele; e o MP4 salvo continha exatamente os quadros mantidos.
 

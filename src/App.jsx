@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {keptDuration, removeTranscriptForRange} from './editor.js';
+import {removeTranscriptForRange} from './transcript.js';
 import Timeline from './Timeline.jsx';
 import {
   DEFAULT_FPS,
@@ -8,6 +8,7 @@ import {
   deleteRightRange,
   formatTimecode,
   frameToTime,
+  keptFrames,
   removeFrames,
   segmentAt,
   splitAt,
@@ -149,7 +150,7 @@ function App() {
   const totalFrames = clip?.frames || 0;
   const duration = frameToTime(totalFrames, fps);
   const ranges = useMemo(() => toTimeRanges(segments, fps), [segments, fps]);
-  const resultDuration = keptDuration(ranges);
+  const resultDuration = frameToTime(keptFrames(segments), fps);
   const removedDuration = Math.max(0, duration - resultDuration);
   const wordCount = useMemo(() => text.trim() ? text.trim().split(/\s+/u).length : 0, [text]);
   const showError = useCallback((message) => setNotice({type: 'error', text: message}), []);
