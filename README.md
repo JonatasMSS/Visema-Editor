@@ -18,6 +18,7 @@ O projeto trabalha diretamente com a estrutura atual de `dataset_root`: cada `se
 - [Como o texto é sincronizado](#como-o-texto-é-sincronizado)
 - [Salvamento, histórico e exclusão](#salvamento-histórico-e-exclusão)
 - [Labels (CSVs)](#labels-csvs)
+- [Juntar rotulagens da equipe](#juntar-rotulagens-da-equipe)
 - [Configuração](#configuração)
 - [Scripts disponíveis](#scripts-disponíveis)
 - [API local](#api-local)
@@ -318,6 +319,127 @@ Linhas sem arquivos só são removidas com `--prune`, porque uma cópia parcial 
 
 Use o reprocessamento após editar arquivos fora do editor, restaurar snapshots ou trocar o tokenizer. Rode-o com o editor parado: um salvamento feito durante o reprocessamento pode ser sobrescrito.
 
+## Juntar rotulagens da equipe
+
+A equipe divide os clipes do mesmo dataset e cada pessoa rotula a sua parte no próprio computador, com o editor. O dataset não vai para o GitHub. Para juntar o trabalho, cada pessoa gera um pacote pequeno só com o que mudou e uma pessoa, o coordenador, aplica todos os pacotes num único dataset.
+
+### Divisão dos clipes
+
+A divisão fica em `merge/assignments.json`. Cada faixa inclui as duas pontas e vale pelo número do segmento. Alguns números não existem no dataset, por isso as faixas têm menos de 500 clipes.
+
+| Pessoa | Faixa | Clipes |
+| --- | --- | --- |
+| humberto | `segmento_00001` a `segmento_00500` | 492 |
+| jonatas | `segmento_00501` a `segmento_01000` | 475 |
+| khatly | `segmento_01001` a `segmento_01500` | 478 |
+| campelo | `segmento_01501` a `segmento_02000` | 477 |
+| ninguém | `segmento_02001` a `segmento_02217` | 209 |
+
+### O que cada pessoa faz
+
+1. Feche o editor (Ctrl+C no terminal do `npm run dev`).
+2. Atualize o projeto e gere o pacote com o seu nome da tabela acima:
+
+   ```bash
+   git pull
+   npm ci
+   npm run export -- --author humberto
+   ```
+
+   Se o seu dataset fica fora da pasta do projeto, defina antes o mesmo [`DATASET_ROOT`](#dataset_root) que você usa no `npm run dev`.
+3. O comando cria, na pasta do projeto, a pasta `rotulagem-<nome>-<data>-<hora>` e mostra quantos clipes têm texto editado, mídia cortada, foram excluídos ou só revisados.
+4. Compacte essa pasta em `.zip` e envie ao coordenador pelo Google Drive, por e-mail ou como preferir.
+
+O pacote leva um `manifest.json` com o estado de cada clipe que você tocou e, em `files/`, só os arquivos que mudaram. Um clipe com texto editado ocupa menos de 1 KB. Um clipe cortado leva o MP4 e o WAV novos, perto de 1 MB. O export lê o dataset inteiro para achar as mudanças, inclusive TXTs editados fora do editor, e leva de alguns segundos a poucos minutos.
+
+O export avisa ou para nestes casos:
+
+- **Clipes fora da sua faixa.** Você alterou ou concluiu clipes de outra pessoa. O pacote é criado, mas confira se foi engano.
+- **Nome fora da divisão.** O comando para, para evitar erros de digitação como `humbreto`. Use `--force` só se o nome estiver certo.
+- **Dataset incompleto.** Se mais de 10% dos clipes originais não existirem, o comando para. Confira se o `DATASET_ROOT` aponta para o dataset certo. Use `--force` só se as exclusões forem reais.
+- **Nenhum clipe concluído.** As primeiras versões do editor não tinham o botão Concluído. Nesse caso só os clipes alterados entram no pacote.
+
+Use `--out <pasta>` para gravar o pacote em outra pasta.
+
+### O que o coordenador faz
+
+1. Rode `git pull` e `npm ci` e feche o editor.
+2. Descompacte os pacotes recebidos. Para ver o que aconteceria sem gravar nada, use `--check`. Com vários pacotes, cada um é simulado sobre o dataset atual, sem contar o que os anteriores mudariam.
+
+   ```bash
+   npm run import -- ../pacotes/rotulagem-humberto-20261204-1909 --check
+   ```
+
+3. Importe os pacotes, um ou vários de uma vez:
+
+   ```bash
+   npm run import -- ../pacotes/rotulagem-humberto-20261204-1909 ../pacotes/rotulagem-khatly-20261205-1030
+   ```
+
+4. Confira os labels e o andamento:
+
+   ```bash
+   npm run labels -- --check
+   npm run status
+   ```
+
+Para cada pacote, o import mostra quantos clipes foram aplicados e quantos já estavam presentes, os conflitos e os erros com os identificadores, e os clipes fora da faixa da pessoa. Clipes fora da faixa também são aplicados, porque a regra de conflito já protege o trabalho dos outros. O comando sai com código 1 quando há conflito, erro ou pacote recusado.
+
+O que o import faz com cada clipe:
+
+- **Aplica** a versão do pacote quando o clipe do coordenador ainda é o original ou a versão que a mesma pessoa enviou antes. Antes de substituir, guarda a versão atual em `.history` (ou em `.trash`, se o pacote exclui o clipe), como o editor faz. Depois atualiza a linha do CSV de labels, marca o clipe como concluído com a data em que a pessoa concluiu e registra a pessoa no mapa de rotulagem.
+- **Não faz nada** quando o clipe já está igual ao do pacote. Importar o mesmo pacote duas vezes não altera nenhum arquivo.
+- **Ignora** a versão de um pacote mais antigo quando a mesma pessoa já mandou uma mais nova.
+- **Nunca desmarca** um clipe concluído.
+- **Confere o sha256** de cada arquivo do pacote antes de usá-lo. Um arquivo danificado, por exemplo num download incompleto, vira erro e o clipe não é alterado.
+
+O pacote inteiro é recusado quando foi gerado com outro `merge/baseline.json`. Se o import parar no meio (falta de energia, Ctrl+C), rode o mesmo comando de novo. Ele termina o que faltou.
+
+Se o coordenador também rotula, ele exporta o próprio pacote e o importa no próprio dataset, como os outros. Os clipes aparecem como já presentes e o import só registra o nome dele no mapa.
+
+### Conflitos
+
+Conflito quer dizer que o clipe no dataset do coordenador já foi mudado por outra pessoa (por outro pacote ou pelo próprio coordenador) e o pacote traz uma versão diferente. Também é conflito quando outra pessoa só tinha marcado o clipe como concluído. Em todos os casos, duas pessoas trabalharam no mesmo clipe. O import não mexe no clipe e mostra o identificador.
+
+#### Resolver um conflito
+
+1. Compare as duas versões. A atual abre no editor. A do pacote está em `files/` dentro da pasta do pacote, só com os arquivos que mudaram.
+2. Para manter a versão atual, não faça nada. O conflito volta a aparecer sempre que esse pacote for importado, e o import continua pulando o clipe.
+3. Para ficar com a versão do pacote:
+   1. Feche o editor.
+   2. Ache a pasta mais antiga do clipe em `dataset_root/.history` (ou em `.trash`, se ele foi excluído). Ela guarda a versão de antes do primeiro import, ou seja, a original.
+   3. Copie o MP4 e o WAV para `ptbr/ptbr_video_seg24s` e o TXT para `ptbr/ptbr_text_seg24s`. Se o clipe tinha sido excluído, recoloque também a linha do CSV, como em [Restauração manual](#restauração-manual).
+   4. Importe esse pacote de novo. Com o clipe de volta ao original, o import aplica a versão do pacote e o mapa passa a apontar para a nova pessoa. A partir daí, quem mostra o conflito é o pacote da outra pessoa.
+
+### Mapa de rotulagem e `npm run status`
+
+O import registra em `dataset_root/.merge.json`, um clipe por linha, quem definiu o estado atual de cada clipe: a pessoa, a data do export, a data do import e o sha256 dos arquivos que ela mandou. O arquivo é gravado de forma atômica, como o `.progress.json`. Não o edite à mão.
+
+`npm run status` lê o mapa, o `.progress.json` e a divisão e mostra, para cada pessoa:
+
+- **Faixa:** quantos clipes ela tem, quantos estão concluídos ou excluídos e o percentual tratado.
+- **Importados:** quantos clipes vieram dos pacotes dela, separados em editados, excluídos e só revisados, e quantos estão concluídos.
+
+No fim aparecem os clipes fora da divisão e os clipes que ainda não têm dono no mapa.
+
+```text
+humberto (segmento_00001 a segmento_00500)
+  faixa de 492 clipes: concluídos 3, excluídos 1, tratados 1%
+  importados 5: editados 3, excluídos 1, só revisados 1, concluídos 3
+```
+
+### Baseline
+
+`merge/baseline.json` guarda o sha256 do MP4, do WAV e do TXT de cada clipe do dataset original, um clipe por linha. É com ele que o export descobre o que cada pessoa mudou e que o import separa o original da edição de outra pessoa. Ele foi gerado uma vez com `npm run baseline` a partir do dataset extraído do zip original e está no Git. Não o regere: pacotes feitos com outro baseline são recusados. O comando não sobrescreve o arquivo sem `--force`.
+
+### Regras
+
+- Rotule só os clipes da sua faixa. Um clipe trabalhado por duas pessoas vira conflito.
+- Não apague o `.progress.json` do seu dataset. É dele que vem a lista de clipes concluídos.
+- Exporte de novo quando quiser. Cada pacote leva todo o seu trabalho até aquele momento, então o coordenador pode importar só o mais recente.
+- Os pacotes são cumulativos. Importar um pacote antigo depois de um novo não desfaz nada.
+- Feche o editor antes de exportar ou importar.
+
 ## Configuração
 
 ### `DATASET_ROOT`
@@ -373,6 +495,10 @@ PORT=5000 npm run dev
 | `npm start` | Serve a API e o conteúdo já compilado |
 | `npm test` | Executa os testes da lógica de edição |
 | `npm run labels` | Reprocessa os CSVs de labels (`--check`, `--prune`) |
+| `npm run baseline` | Grava `merge/baseline.json` a partir do dataset original (`--force` para regravar) |
+| `npm run export -- --author <nome>` | Cria o pacote com a sua rotulagem (`--out`, `--force`) |
+| `npm run import -- <pacote>...` | Aplica pacotes no dataset do coordenador (`--check` só simula) |
+| `npm run status` | Mostra o andamento de cada pessoa e o mapa de rotulagem |
 
 ## API local
 
@@ -497,9 +623,16 @@ O status `409` indica que o mesmo segmento já está sendo processado.
 ├── index.html             # entrada HTML
 ├── package.json           # dependências e scripts
 ├── package-lock.json      # versões das dependências
+├── merge/
+│   ├── baseline.json      # sha256 dos arquivos do dataset original
+│   └── assignments.json   # faixa de clipes de cada pessoa
 ├── server/
 │   ├── index.mjs          # API, FFmpeg, histórico e servidor
 │   ├── config.mjs         # caminhos do dataset e do tokenizer
+│   ├── dataset.mjs        # caminhos do trio, snapshot e substituição de arquivos
+│   ├── merge.mjs          # export, import e andamento das rotulagens da equipe
+│   ├── merge-cli.mjs      # npm run baseline, export, import e status
+│   ├── merge.test.mjs     # testes da junção das rotulagens
 │   ├── media.mjs          # leitura de duração e quadros com ffprobe
 │   ├── labels.mjs         # tokenização e edição das linhas dos CSVs
 │   ├── labels.test.mjs    # testes de tokenização e dos CSVs
@@ -529,6 +662,8 @@ npm test
 ```
 
 O `npm test` encontra sozinho todo arquivo `*.test.js` e `*.test.mjs` do projeto. Os testes confirmam que cortar um intervalo remove as palavras estimadas dentro dele, e cobrem a lógica de quadros: ida e volta tempo → quadro em várias taxas, divisão, exclusão à esquerda/direita, exclusão de bloco, fusão de blocos adjacentes, timecode e régua. Os testes de labels conferem a normalização, comparam a tokenização com uma linha real do CSV original e cobrem a atualização e remoção de linhas, inclusive com gravações simultâneas.
+
+Os testes da junção das rotulagens montam datasets temporários com bytes falsos no lugar da mídia e cobrem o export (texto editado, mídia cortada, exclusão, clipe só concluído, clipes fora da faixa, dataset incompleto) e o import: aplicação com histórico, labels, progresso e mapa, reimportação sem nenhuma alteração, conflito entre duas pessoas, alteração do coordenador preservada, resolução de conflito pelo original, pacote mais novo e mais antigo da mesma pessoa, exclusão para `.trash`, arquivo corrompido, importação interrompida no meio, baseline diferente e datas de conclusão preservadas.
 
 A precisão quadro a quadro também foi conferida num navegador real com uma cópia isolada de um segmento a 25 fps: os pixels exibidos após setas, arraste e cliques com zoom foram comparados com os quadros extraídos pelo FFmpeg; a reprodução atravessou um trecho removido sem exibir quadros dele; e o MP4 salvo continha exatamente os quadros mantidos.
 
@@ -612,7 +747,7 @@ A API não possui login ou autorização. Foi criada para uso local. Não exponh
 
 ### Uso por uma pessoa
 
-Não existe controle de colaboração entre navegadores, usuários ou várias instâncias do servidor.
+Não existe controle de colaboração entre navegadores, usuários ou várias instâncias do servidor. Para dividir o trabalho entre várias pessoas, cada uma usa o próprio dataset e o coordenador junta os pacotes, como em [Juntar rotulagens da equipe](#juntar-rotulagens-da-equipe).
 
 ### Sem gerenciamento de splits e metadados
 
