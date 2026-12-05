@@ -57,11 +57,19 @@ const storedStatus = () => {
   } catch { return 'pending'; }
 };
 
+const NO_OWNER = '_none';
+const ownerValue = (author) => author ?? NO_OWNER;
+
+const storedOwner = () => {
+  try { return localStorage.getItem('visema:owner-filter') ?? ''; } catch { return ''; }
+};
+
 function App() {
-  const [library, setLibrary] = useState({items: [], page: 1, pages: 1, total: 0, doneCount: 0, clipCount: 0});
+  const [library, setLibrary] = useState({items: [], page: 1, pages: 1, total: 0, doneCount: 0, clipCount: 0, owners: []});
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState(storedStatus);
+  const [ownerFilter, setOwnerFilter] = useState(storedOwner);
   const [marking, setMarking] = useState(false);
   const [selected, setSelected] = useState(null);
   const [clip, setClip] = useState(null);
@@ -81,20 +89,29 @@ function App() {
   const [audioElement, setAudioElement] = useState(null);
   const shortcuts = useRef(null);
 
-  const loadLibrary = useCallback(async (page = 1, term = search, status = statusFilter) => {
+  const loadLibrary = useCallback(async (page = 1, term = search, status = statusFilter, owner = ownerFilter) => {
     try {
-      const data = await api(`/api/clips?page=${page}&limit=48&status=${status}&query=${encodeURIComponent(term)}`);
+      const data = await api(`/api/clips?page=${page}&limit=48&status=${status}&owner=${encodeURIComponent(owner)}&query=${encodeURIComponent(term)}`);
       // A página pode deixar de existir quando um item sai do filtro (ex.: concluído em "Pendentes").
-      if (!data.items.length && page > data.pages) return loadLibrary(data.pages, term, status);
+      if (!data.items.length && page > data.pages) return loadLibrary(data.pages, term, status, owner);
+      if (owner && !data.owners.some((entry) => ownerValue(entry.author) === owner)) setOwnerFilter('');
       setLibrary(data);
       if (!selected && data.items[0]) setSelected(data.items[0].id);
+      return data;
     } catch (error) { setNotice({type: 'error', text: error.message}); }
-  }, [search, selected, statusFilter]);
+  }, [search, selected, statusFilter, ownerFilter]);
 
   const changeStatusFilter = (status) => {
     setStatusFilter(status);
     try { localStorage.setItem('visema:status-filter', status); } catch { /* sem armazenamento local */ }
     loadLibrary(1, search, status);
+  };
+
+  const changeOwnerFilter = async (owner) => {
+    setOwnerFilter(owner);
+    try { localStorage.setItem('visema:owner-filter', owner); } catch { /* sem armazenamento local */ }
+    const data = await loadLibrary(1, search, statusFilter, owner);
+    if (!dirty && data?.items[0] && !data.items.some((item) => item.id === selected)) setSelected(data.items[0].id);
   };
 
   useEffect(() => { loadLibrary(1); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -359,6 +376,15 @@ function App() {
       <form className="search" onSubmit={(event) => { event.preventDefault(); setSearch(query); loadLibrary(1, query); }}>
         <Icon>⌕</Icon><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar nome ou texto…" />
       </form>
+      <label className="search owner-filter">
+        <span>Responsável</span>
+        <select value={ownerFilter} onChange={(event) => changeOwnerFilter(event.target.value)}>
+          <option value="">Todos</option>
+          {library.owners.map(({author, total, done}) => <option key={ownerValue(author)} value={ownerValue(author)}>
+            {author ?? 'Sem responsável'} ({done.toLocaleString('pt-BR')}/{total.toLocaleString('pt-BR')})
+          </option>)}
+        </select>
+      </label>
       <div className="status-tabs" role="tablist" aria-label="Filtrar por situação">
         {STATUS_FILTERS.map((filter) => {
           const count = filter.id === 'done' ? library.doneCount
@@ -375,7 +401,7 @@ function App() {
           key={item.id} onClick={() => chooseClip(item.id)}
         >
           <span className="clip-index">{String((library.page - 1) * 48 + index + 1).padStart(2, '0')}</span>
-          <span className="clip-copy"><strong>{item.id}</strong><small>{item.text || 'Sem transcrição'}</small></span>
+          <span className="clip-copy"><strong>{item.id}{item.owner && <span className="clip-owner">{item.owner}</span>}</strong><small>{item.text || 'Sem transcrição'}</small></span>
           {item.done ? <span className="clip-check" title="Concluído" aria-label="Concluído">✓</span> : <span className="clip-arrow">›</span>}
         </button>)}
         {!library.items.length && <p className="clip-empty">
@@ -394,6 +420,7 @@ function App() {
         <div className="panel-title">
           <div><span className="status-dot" /> PREVIEW SINCRONIZADO</div>
           <span>
+            {clip.owner && <b className="owner-badge">Responsável: {clip.owner}</b>}
             {clip.done && <b className="done-badge" title={clip.doneAt ? `Concluído em ${new Date(clip.doneAt).toLocaleString('pt-BR')}` : undefined}>✓ CONCLUÍDO</b>}
             {clip.id}.mp4
             <span className="clip-menu">

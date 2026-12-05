@@ -21,7 +21,9 @@ export const isDeleted = (hashes) => kinds.every((kind) => hashes[kind] === null
 // exclusão do arquivo válido do coordenador.
 const isPartial = (hashes) => !isDeleted(hashes) && kinds.some((kind) => hashes[kind] === null);
 const clipNumber = (id) => Number(id.slice('segmento_'.length));
-const inRanges = (ranges, id) => ranges.some(({from, to}) => clipNumber(id) >= clipNumber(from) && clipNumber(id) <= clipNumber(to));
+export const ownerOf = (assignments, id) => assignments
+  .find(({from, to}) => clipNumber(id) >= clipNumber(from) && clipNumber(id) <= clipNumber(to))?.author ?? null;
+const inRanges = (ranges, id) => ownerOf(ranges, id) !== null;
 const kindPath = (dataset, id, kind) => path.join(kind === 'txt' ? dataset.textDir : dataset.videoDir, `${id}.${kind}`);
 const isMissing = (error) => error.code === 'ENOENT' || error.code === 'ENOTDIR';
 export const listIds = (ids) => (ids.length > 20 ? `${ids.slice(0, 20).join(', ')} e mais ${ids.length - 20}` : ids.join(', '));

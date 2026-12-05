@@ -9,7 +9,7 @@ import {promisify} from 'node:util';
 import {datasetPaths, root} from './config.mjs';
 import {pathsFor, snapshot} from './dataset.mjs';
 import {createLabelsStore} from './labels.mjs';
-import {exportPackage, importPackage, readAssignments, readBaseline, status, writeBaseline} from './merge.mjs';
+import {exportPackage, importPackage, ownerOf, readAssignments, readBaseline, status, writeBaseline} from './merge.mjs';
 import {createProgressStore} from './progress.mjs';
 
 const ids = Array.from({length: 12}, (_, index) => `segmento_${String(index + 1).padStart(5, '0')}`);
@@ -135,6 +135,23 @@ test('a divisão de clipes recusa nome desconhecido e aponta clipes fora da faix
   const report = await ctx.importInto(coordinator, exported.dir);
   assert.deepEqual(report.outside, [c8]);
   assert.deepEqual(report.applied, [c1, c8], 'clipes fora da faixa também são aplicados');
+});
+
+test('o responsável vem da faixa inclusiva comparada pelo número do segmento', () => {
+  const assignments = [
+    {author: 'ana', from: 'segmento_00001', to: 'segmento_00500'},
+    {author: 'bia', from: 'segmento_00601', to: 'segmento_00700'},
+  ];
+  assert.equal(ownerOf(assignments, 'segmento_00001'), 'ana');
+  assert.equal(ownerOf(assignments, 'segmento_00500'), 'ana');
+  assert.equal(ownerOf(assignments, 'segmento_00099'), 'ana');
+  assert.equal(ownerOf(assignments, 'segmento_99'), 'ana', 'sem zeros à esquerda continua na faixa');
+  assert.equal(ownerOf(assignments, 'segmento_00601'), 'bia');
+  assert.equal(ownerOf(assignments, 'segmento_00700'), 'bia');
+  assert.equal(ownerOf(assignments, 'segmento_00550'), null, 'buraco entre faixas');
+  assert.equal(ownerOf(assignments, 'segmento_00000'), null);
+  assert.equal(ownerOf(assignments, 'segmento_00701'), null);
+  assert.equal(ownerOf([], 'segmento_00001'), null);
 });
 
 test('importa arquivos, histórico, labels, progresso e mapa de rotulagem', async () => {

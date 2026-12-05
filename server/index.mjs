@@ -3,10 +3,11 @@ import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {dataset, datasetRoot, historyDir, labelsDir, root, textDir, tokenizerFiles, trashDir, videoDir} from './config.mjs';
+import {assignmentsFile, dataset, datasetRoot, historyDir, labelsDir, root, textDir, tokenizerFiles, trashDir, videoDir} from './config.mjs';
 import {pathsFor, replaceFile, snapshot} from './dataset.mjs';
 import {createLabelsStore, loadTokenizer, normalizeTranscript} from './labels.mjs';
 import {probeVideo} from './media.mjs';
+import {ownerOf, readAssignments} from './merge.mjs';
 import {createProgressStore} from './progress.mjs';
 
 const production = process.argv.includes('--production');
@@ -94,13 +95,18 @@ app.get('/api/clips', async (request, response, next) => {
     const limit = Math.min(100, Math.max(12, Number.parseInt(request.query.limit, 10) || 48));
     const query = String(request.query.query || '').trim().toLocaleLowerCase('pt-BR');
     const status = ['done', 'pending'].includes(request.query.status) ? request.query.status : 'all';
-    const [entries, done] = await Promise.all([fs.readdir(videoDir), progress.load()]);
+    const [entries, done, assignments] = await Promise.all([fs.readdir(videoDir), progress.load(), readAssignments(assignmentsFile)]);
     const names = entries
       .filter((name) => name.endsWith('.mp4'))
       .map((name) => path.basename(name, '.mp4'))
       .sort();
-    const doneCount = names.filter((id) => done[id]).length;
-    let filtered = status === 'all' ? names : names.filter((id) => Boolean(done[id]) === (status === 'done'));
+    const owner = new Map(names.map((id) => [id, ownerOf(assignments, id)]));
+    const owners = [...new Set(assignments.map((range) => range.author)), null]
+      .map((author) => ({author, ids: names.filter((id) => owner.get(id) === author)}));
+    const wanted = request.query.owner === '_none' ? null : request.query.owner;
+    const scoped = owners.find(({author}) => author === wanted)?.ids ?? names;
+    const doneCount = scoped.filter((id) => done[id]).length;
+    let filtered = status === 'all' ? scoped : scoped.filter((id) => Boolean(done[id]) === (status === 'done'));
     if (query) {
       const matches = await Promise.all(filtered.map(async (id) => {
         if (id.toLocaleLowerCase('pt-BR').includes(query)) return id;
@@ -114,10 +120,14 @@ app.get('/api/clips', async (request, response, next) => {
       id,
       text: (await fs.readFile(path.join(textDir, `${id}.txt`), 'utf8').catch(() => '')).slice(0, 150),
       done: Boolean(done[id]),
+      owner: owner.get(id),
     })));
     response.json({
       items, page, pages: Math.max(1, Math.ceil(filtered.length / limit)), total: filtered.length,
-      doneCount, clipCount: names.length,
+      doneCount, clipCount: scoped.length,
+      owners: owners
+        .filter(({author, ids}) => author !== null || ids.length)
+        .map(({author, ids}) => ({author, total: ids.length, done: ids.filter((id) => done[id]).length})),
     });
   } catch (error) { next(error); }
 });
@@ -128,13 +138,15 @@ app.get('/api/clips/:id', async (request, response, next) => {
     if (!existsSync(files.video) || !existsSync(files.audio) || !existsSync(files.text)) {
       return response.status(404).json({error: 'Clipe incompleto ou inexistente.'});
     }
-    const [text, {duration, fps, frames}, done] = await Promise.all([
+    const [text, {duration, fps, frames}, done, assignments] = await Promise.all([
       fs.readFile(files.text, 'utf8'),
       probeVideo(files.video),
       progress.load(),
+      readAssignments(assignmentsFile),
     ]);
     const doneAt = done[request.params.id] ?? null;
-    response.json({id: request.params.id, text, duration, fps, frames, done: Boolean(doneAt), doneAt});
+    const owner = ownerOf(assignments, request.params.id);
+    response.json({id: request.params.id, text, duration, fps, frames, done: Boolean(doneAt), doneAt, owner});
   } catch (error) { next(error); }
 });
 
