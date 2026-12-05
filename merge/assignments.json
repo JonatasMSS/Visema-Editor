@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "assignments": [
+    {"author": "humberto", "from": "segmento_00001", "to": "segmento_00500"},
+    {"author": "jonatas", "from": "segmento_00501", "to": "segmento_01000"},
+    {"author": "khatly", "from": "segmento_01001", "to": "segmento_01500"},
+    {"author": "campelo", "from": "segmento_01501", "to": "segmento_02000"}
+  ]
+}

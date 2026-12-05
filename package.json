@@ -8,7 +8,11 @@
     "build": "vite build",
     "start": "node server/index.mjs --production",
     "test": "node --test",
-    "labels": "node server/rebuild-labels.mjs"
+    "labels": "node server/rebuild-labels.mjs",
+    "baseline": "node server/merge-cli.mjs baseline",
+    "export": "node server/merge-cli.mjs export",
+    "import": "node server/merge-cli.mjs import",
+    "status": "node server/merge-cli.mjs status"
   },
   "dependencies": {
     "@sctg/sentencepiece-js": "^1.3.3",
