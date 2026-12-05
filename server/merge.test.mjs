@@ -154,6 +154,26 @@ test('o responsável vem da faixa inclusiva comparada pelo número do segmento',
   assert.equal(ownerOf([], 'segmento_00001'), null);
 });
 
+test('a divisão recusa faixas sobrepostas ou invertidas', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'visema-assignments-'));
+  const file = path.join(dir, 'assignments.json');
+  const read = async (assignments) => {
+    await fs.writeFile(file, JSON.stringify({format: 1, assignments}));
+    return readAssignments(file);
+  };
+  await assert.rejects(read([
+    {author: 'bia', from: 'segmento_00401', to: 'segmento_00600'},
+    {author: 'ana', from: 'segmento_00001', to: 'segmento_00500'},
+  ]), /sobrepostas.*ana.*bia/);
+  await assert.rejects(read([{author: 'ana', from: 'segmento_00500', to: 'segmento_00001'}]), /Faixa inválida/);
+  assert.equal((await read([
+    {author: 'ana', from: 'segmento_00001', to: 'segmento_00500'},
+    {author: 'bia', from: 'segmento_00501', to: 'segmento_01000'},
+  ])).length, 2, 'faixas vizinhas não se sobrepõem');
+  assert.equal((await readAssignments(path.join(root, 'merge', 'assignments.json'))).length, 4);
+  await fs.rm(dir, {recursive: true, force: true});
+});
+
 test('importa arquivos, histórico, labels, progresso e mapa de rotulagem', async () => {
   const ctx = await setup();
   const alice = await ctx.dataset('alice');

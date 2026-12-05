@@ -104,8 +104,17 @@ export async function readAssignments(file) {
   const data = await readJson(file, 'A divisão');
   if (data?.format !== 1 || !Array.isArray(data.assignments)) throw new Error(`A divisão ${file} tem formato desconhecido.`);
   for (const range of data.assignments) {
-    if (!authorPattern.test(range?.author) || !idPattern.test(range.from) || !idPattern.test(range.to)) {
+    if (!authorPattern.test(range?.author) || !idPattern.test(range.from) || !idPattern.test(range.to)
+      || clipNumber(range.from) > clipNumber(range.to)) {
       throw new Error(`Faixa inválida em ${file}: ${JSON.stringify(range)}.`);
+    }
+  }
+  // Cada clipe tem um só responsável. O editor, o export e o status dependem disso.
+  const sorted = data.assignments.toSorted((a, b) => clipNumber(a.from) - clipNumber(b.from));
+  for (const [index, range] of sorted.slice(1).entries()) {
+    const previous = sorted[index];
+    if (clipNumber(range.from) <= clipNumber(previous.to)) {
+      throw new Error(`Faixas sobrepostas em ${file}: ${previous.author} (${previous.from} a ${previous.to}) e ${range.author} (${range.from} a ${range.to}).`);
     }
   }
   return data.assignments.map(({author, from, to}) => ({author, from, to}));

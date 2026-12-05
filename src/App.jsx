@@ -89,17 +89,37 @@ function App() {
   const [audioElement, setAudioElement] = useState(null);
   const shortcuts = useRef(null);
 
-  const loadLibrary = useCallback(async (page = 1, term = search, status = statusFilter, owner = ownerFilter) => {
+  // Recargas disparadas depois de um await usam os filtros e a seleção da tela, não os da renderização que as iniciou.
+  const latest = useRef({});
+  latest.current = {search, statusFilter, ownerFilter, selected, dirty};
+  const libraryRequest = useRef(0);
+
+  const rememberOwner = (owner) => {
+    setOwnerFilter(owner);
+    try { localStorage.setItem('visema:owner-filter', owner); } catch { /* sem armazenamento local */ }
+  };
+
+  const loadLibrary = useCallback(async (
+    page = 1, term = latest.current.search, status = latest.current.statusFilter, owner = latest.current.ownerFilter,
+  ) => {
+    const request = ++libraryRequest.current;
     try {
       const data = await api(`/api/clips?page=${page}&limit=48&status=${status}&owner=${encodeURIComponent(owner)}&query=${encodeURIComponent(term)}`);
+      if (request !== libraryRequest.current) return null;
       // A página pode deixar de existir quando um item sai do filtro (ex.: concluído em "Pendentes").
       if (!data.items.length && page > data.pages) return loadLibrary(data.pages, term, status, owner);
-      if (owner && !data.owners.some((entry) => ownerValue(entry.author) === owner)) setOwnerFilter('');
+      if (owner && !data.owners.some((entry) => ownerValue(entry.author) === owner)) {
+        rememberOwner('');
+        return loadLibrary(1, term, status, '');
+      }
       setLibrary(data);
-      if (!selected && data.items[0]) setSelected(data.items[0].id);
+      if (!latest.current.selected && data.items[0]) setSelected(data.items[0].id);
       return data;
-    } catch (error) { setNotice({type: 'error', text: error.message}); }
-  }, [search, selected, statusFilter, ownerFilter]);
+    } catch (error) {
+      if (request === libraryRequest.current) setNotice({type: 'error', text: error.message});
+      return null;
+    }
+  }, []);
 
   const changeStatusFilter = (status) => {
     setStatusFilter(status);
@@ -108,10 +128,10 @@ function App() {
   };
 
   const changeOwnerFilter = async (owner) => {
-    setOwnerFilter(owner);
-    try { localStorage.setItem('visema:owner-filter', owner); } catch { /* sem armazenamento local */ }
+    rememberOwner(owner);
     const data = await loadLibrary(1, search, statusFilter, owner);
-    if (!dirty && data?.items[0] && !data.items.some((item) => item.id === selected)) setSelected(data.items[0].id);
+    const {dirty: editing, selected: open} = latest.current;
+    if (!editing && data?.items[0] && !data.items.some((item) => item.id === open)) setSelected(data.items[0].id);
   };
 
   useEffect(() => { loadLibrary(1); }, []); // eslint-disable-line react-hooks/exhaustive-deps
