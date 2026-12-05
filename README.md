@@ -52,6 +52,8 @@ Os 209 clipes de `segmento_02001` a `segmento_02217` ainda não têm dono.
 
 O editor abre na tela **Início**, que mostra quanto do dataset falta rotular e quanto cada pessoa já concluiu. Clique no seu nome no ranking para ir direto aos seus clipes.
 
+![Tela Início com o progresso do dataset e o ranking de quem já rotulou](docs/imagens/inicio.png)
+
 1. No filtro **Responsável**, escolha o seu nome. A lista passa a mostrar só os seus clipes, e o contador e a barra mostram o seu progresso. O editor lembra a escolha.
 2. Abra um clipe na lista e assista. `Espaço` toca e pausa.
 3. Corrija a transcrição no campo de texto.
