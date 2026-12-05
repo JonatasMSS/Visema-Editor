@@ -4,7 +4,7 @@ import {existsSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {assignmentsFile, dataset, datasetRoot, historyDir, labelsDir, root, textDir, tokenizerFiles, trashDir, videoDir} from './config.mjs';
-import {pathsFor, replaceFile, snapshot} from './dataset.mjs';
+import {listClipIds, pathsFor, replaceFile, snapshot} from './dataset.mjs';
 import {createLabelsStore, loadTokenizer, normalizeTranscript} from './labels.mjs';
 import {probeVideo} from './media.mjs';
 import {ownerOf, readAssignments} from './merge.mjs';
@@ -90,14 +90,9 @@ function tokenize(text) {
   return tokenizer.then((encode) => encode(text));
 }
 
-async function listClipIds() {
-  const entries = await fs.readdir(videoDir);
-  return entries.filter((name) => name.endsWith('.mp4')).map((name) => path.basename(name, '.mp4')).sort();
-}
-
 app.get('/api/summary', async (_request, response, next) => {
   try {
-    const [ids, done, assignments] = await Promise.all([listClipIds(), progress.load(), readAssignments(assignmentsFile)]);
+    const [ids, done, assignments] = await Promise.all([listClipIds(videoDir), progress.load(), readAssignments(assignmentsFile)]);
     response.json(summarize({ids, done, assignments}));
   } catch (error) { next(error); }
 });
@@ -108,7 +103,7 @@ app.get('/api/clips', async (request, response, next) => {
     const limit = Math.min(100, Math.max(12, Number.parseInt(request.query.limit, 10) || 48));
     const query = String(request.query.query || '').trim().toLocaleLowerCase('pt-BR');
     const status = ['done', 'pending'].includes(request.query.status) ? request.query.status : 'all';
-    const [names, done, assignments] = await Promise.all([listClipIds(), progress.load(), readAssignments(assignmentsFile)]);
+    const [names, done, assignments] = await Promise.all([listClipIds(videoDir), progress.load(), readAssignments(assignmentsFile)]);
     const owner = new Map(names.map((id) => [id, ownerOf(assignments, id)]));
     const owners = [...new Set(assignments.map((range) => range.author)), null]
       .map((author) => ({author, ids: names.filter((id) => owner.get(id) === author)}));
