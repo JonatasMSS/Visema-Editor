@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {api} from './api.js';
 import Home from './Home.jsx';
+import {selectionAfterFilter} from './library.js';
 import {removeTranscriptForRange} from './transcript.js';
 import Timeline from './Timeline.jsx';
 import {
@@ -63,6 +64,7 @@ const viewFromHash = () => (window.location.hash === '#editor' ? 'editor' : 'hom
 
 function App() {
   const [view, setView] = useState(viewFromHash);
+  const [progressVersion, setProgressVersion] = useState(0);
   const [library, setLibrary] = useState({items: [], page: 1, pages: 1, total: 0, doneCount: 0, clipCount: 0, owners: []});
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -128,8 +130,11 @@ function App() {
   const changeOwnerFilter = async (owner) => {
     rememberOwner(owner);
     const data = await loadLibrary(1, search, statusFilter, owner);
-    const {dirty: editing, selected: open} = latest.current;
-    if (!editing && data?.items[0] && !data.items.some((item) => item.id === open)) setSelected(data.items[0].id);
+    if (!data) return;
+    const {dirty, selected: open} = latest.current;
+    const next = selectionAfterFilter({items: data.items, open, dirty});
+    if (next === null) setClip(null);
+    setSelected(next);
   };
 
   useEffect(() => { loadLibrary(1); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -307,9 +312,14 @@ function App() {
   });
 
   useEffect(() => {
-    const onKeyDown = (event) => { if (shortcuts.current?.(event)) event.preventDefault(); };
-    // Evita que o Espaço também "clique" no botão que estiver focado.
-    const onKeyUp = (event) => { if (event.key === ' ' && event.target.closest?.('button')) event.preventDefault(); };
+    let spaceHandled = false;
+    const onKeyDown = (event) => {
+      const handled = shortcuts.current?.(event);
+      if (event.key === ' ') spaceHandled = Boolean(handled);
+      if (handled) event.preventDefault();
+    };
+    // Evita que o Espaço que tocou ou pausou o vídeo também "clique" no botão que estiver focado.
+    const onKeyUp = (event) => { if (event.key === ' ' && spaceHandled) event.preventDefault(); };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     return () => {
@@ -357,6 +367,7 @@ function App() {
         setClip(null);
         setSelected(neighbor?.id ?? null);
       }
+      setProgressVersion((value) => value + 1);
       await loadLibrary(latest.current.page);
     } catch (error) { setNotice({type: 'error', text: error.message}); }
     finally { setSaving(false); }
@@ -373,6 +384,7 @@ function App() {
       });
       setClip((value) => value?.id === result.id ? {...value, done: result.done, doneAt: result.doneAt} : value);
       setNotice({type: 'success', text: done ? `${clip.id} marcado como concluído.` : `${clip.id} voltou para os pendentes.`});
+      setProgressVersion((value) => value + 1);
       await loadLibrary(latest.current.page);
     } catch (error) { setNotice({type: 'error', text: error.message}); }
     finally { setMarking(false); }
@@ -404,7 +416,7 @@ function App() {
       </div>}
     </header>
 
-    {view === 'home' && <Home onOpenOwner={openOwner} />}
+    {view === 'home' && <Home key={progressVersion} onOpenOwner={openOwner} />}
 
     <aside className="library">
       <div className="library-heading">
