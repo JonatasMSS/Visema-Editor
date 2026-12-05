@@ -25,6 +25,15 @@ export async function snapshot(id, files, destinationRoot, label) {
   return destination;
 }
 
+export async function listClipIds(videoDir) {
+  const names = await fs.readdir(videoDir);
+  return names
+    .filter((name) => name.endsWith('.mp4'))
+    .map((name) => path.basename(name, '.mp4'))
+    .filter((id) => idPattern.test(id))
+    .sort();
+}
+
 export async function replaceFile(temporary, target) {
   const old = `${target}.replacing`;
   await fs.rm(old, {force: true});

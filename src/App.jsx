@@ -1,4 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {api} from './api.js';
+import Home from './Home.jsx';
+import {selectionAfterFilter} from './library.js';
 import {removeTranscriptForRange} from './transcript.js';
 import Timeline from './Timeline.jsx';
 import {
@@ -23,13 +26,6 @@ const formatTime = (seconds = 0) => {
 };
 
 const LABELS_MISSING = ' O segmento não consta em nenhum CSV de labels; confira com “npm run labels -- --check”.';
-
-async function api(url, options) {
-  const response = await fetch(url, options);
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || 'A operação falhou.');
-  return body;
-}
 
 function Icon({children}) {
   return <span className="icon" aria-hidden="true">{children}</span>;
@@ -64,7 +60,11 @@ const storedOwner = () => {
   try { return localStorage.getItem('visema:owner-filter') ?? ''; } catch { return ''; }
 };
 
+const viewFromHash = () => (window.location.hash === '#editor' ? 'editor' : 'home');
+
 function App() {
+  const [view, setView] = useState(viewFromHash);
+  const [progressVersion, setProgressVersion] = useState(0);
   const [library, setLibrary] = useState({items: [], page: 1, pages: 1, total: 0, doneCount: 0, clipCount: 0, owners: []});
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -130,11 +130,25 @@ function App() {
   const changeOwnerFilter = async (owner) => {
     rememberOwner(owner);
     const data = await loadLibrary(1, search, statusFilter, owner);
-    const {dirty: editing, selected: open} = latest.current;
-    if (!editing && data?.items[0] && !data.items.some((item) => item.id === open)) setSelected(data.items[0].id);
+    if (!data) return;
+    const {dirty, selected: open} = latest.current;
+    const next = selectionAfterFilter({items: data.items, open, dirty});
+    if (next === null) setClip(null);
+    setSelected(next);
   };
 
   useEffect(() => { loadLibrary(1); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const sync = () => setView(viewFromHash());
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+
+  const openOwner = (author) => {
+    changeOwnerFilter(ownerValue(author));
+    window.location.hash = 'editor';
+  };
 
   useEffect(() => {
     if (!selected) return;
@@ -194,6 +208,8 @@ function App() {
   const {
     currentFrame, presentedFrame, playing, frameLocked, seekToFrame, stepFrames, pause, togglePlay,
   } = useFramePlayer({video: videoElement, audio: audioElement, fps, totalFrames, segments, onError: showError});
+
+  useEffect(() => { if (view !== 'editor') pause(); }, [view, pause]);
 
   const checkpoint = () => {
     setHistory((items) => [...items, {text, segments}].slice(-20));
@@ -273,7 +289,7 @@ function App() {
 
   useEffect(() => {
     shortcuts.current = (event) => {
-      if (!clip || loading || saving) return false;
+      if (view !== 'editor' || !clip || loading || saving) return false;
       if (event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return false;
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
@@ -296,9 +312,14 @@ function App() {
   });
 
   useEffect(() => {
-    const onKeyDown = (event) => { if (shortcuts.current?.(event)) event.preventDefault(); };
-    // Evita que o Espaço também "clique" no botão que estiver focado.
-    const onKeyUp = (event) => { if (event.key === ' ' && event.target.closest?.('button')) event.preventDefault(); };
+    let spaceHandled = false;
+    const onKeyDown = (event) => {
+      const handled = shortcuts.current?.(event);
+      if (event.key === ' ') spaceHandled = Boolean(handled);
+      if (handled) event.preventDefault();
+    };
+    // Evita que o Espaço que tocou ou pausou o vídeo também "clique" no botão que estiver focado.
+    const onKeyUp = (event) => { if (event.key === ' ' && spaceHandled) event.preventDefault(); };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     return () => {
@@ -346,6 +367,7 @@ function App() {
         setClip(null);
         setSelected(neighbor?.id ?? null);
       }
+      setProgressVersion((value) => value + 1);
       await loadLibrary(latest.current.page);
     } catch (error) { setNotice({type: 'error', text: error.message}); }
     finally { setSaving(false); }
@@ -362,6 +384,7 @@ function App() {
       });
       setClip((value) => value?.id === result.id ? {...value, done: result.done, doneAt: result.doneAt} : value);
       setNotice({type: 'success', text: done ? `${clip.id} marcado como concluído.` : `${clip.id} voltou para os pendentes.`});
+      setProgressVersion((value) => value + 1);
       await loadLibrary(latest.current.page);
     } catch (error) { setNotice({type: 'error', text: error.message}); }
     finally { setMarking(false); }
@@ -372,11 +395,17 @@ function App() {
     setSelected(id);
   };
 
-  return <div className="app-shell">
+  return <div className="app-shell" data-view={view}>
     <header className="topbar">
-      <div className="brand"><span className="brand-mark">V</span><span>VISEMA <b>STUDIO</b></span></div>
-      <div className="topbar-center">Editor de segmentos</div>
-      <div className="top-actions">
+      <a className="brand" href="#inicio"><span className="brand-mark">V</span><span>VISEMA <b>STUDIO</b></span></a>
+      <nav className="topbar-nav" aria-label="Telas">
+        <a href="#inicio" aria-current={view === 'home' ? 'page' : undefined}>Início</a>
+        <a
+          href="#editor" aria-current={view === 'editor' ? 'page' : undefined}
+          className={dirty ? 'unsaved' : undefined} title={dirty ? 'Há alterações não salvas no editor' : undefined}
+        >Editor</a>
+      </nav>
+      {view === 'editor' && <div className="top-actions">
         {clip && !loading && <button
           className={`button done-toggle ${clip.done ? 'on' : ''}`} onClick={toggleDone} disabled={marking}
           aria-pressed={clip.done} title={clip.done ? 'Clique para voltar o segmento para os pendentes' : 'Marcar este segmento como concluído'}
@@ -384,8 +413,10 @@ function App() {
         <button className="button ghost" onClick={undo} disabled={!history.length || saving}><Icon>↶</Icon> Desfazer</button>
         <button className="button ghost" onClick={redo} disabled={!future.length || saving}><Icon>↷</Icon> Refazer</button>
         <button className="button primary" onClick={save} disabled={!dirty || saving}>{saving ? 'Processando…' : 'Salvar alterações'}</button>
-      </div>
+      </div>}
     </header>
+
+    {view === 'home' && <Home key={progressVersion} onOpenOwner={openOwner} />}
 
     <aside className="library">
       <div className="library-heading">

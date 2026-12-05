@@ -32,6 +32,14 @@ Troque `SP_MODEL` e `SP_UNITS` só junto com o tokenizer usado no treino.
 
 ## Progresso
 
+O editor abre na tela **Início**. Ela mostra quanto do dataset falta concluir, os totais de clipes concluídos e pendentes, os clipes marcados como concluídos nos últimos 7 dias e um ranking por pessoa. Os números são recalculados sempre que a tela abre.
+
+O ranking conta cada clipe para a pessoa dona da faixa em `merge/assignments.json`, porque o `.progress.json` não guarda quem marcou o clipe. Clicar numa pessoa abre o editor com o filtro **Responsável** dessa pessoa. A porcentagem concluída é arredondada para baixo. Assim a tela só mostra 100% concluído, e 0% faltando, quando todos os clipes estão concluídos.
+
+A tela conta o `.progress.json` deste computador. O trabalho das outras pessoas só entra depois do `npm run import`, que mantém a data original de cada marca.
+
+Voltar para o **Início** não descarta as alterações não salvas. A aba **Editor** mostra um ponto verde enquanto houver alterações não salvas. O endereço http://localhost:4173/#editor abre o editor direto.
+
 O botão **Marcar como concluído** grava o clipe em `dataset_root/.progress.json` com a data. Clicar de novo em **Concluído** devolve o clipe para os pendentes. Excluir um clipe remove a marca.
 
 As abas **Pendentes**, **Concluídos** e **Todos** filtram a biblioteca. A aba inicial é **Pendentes**. O filtro **Responsável** limita a lista à faixa de uma pessoa em `merge/assignments.json`, e o contador, a barra e as abas passam a contar só essa faixa. O navegador lembra a aba e o responsável escolhidos.

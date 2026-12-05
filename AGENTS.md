@@ -19,12 +19,16 @@ server/
 	dataset.mjs         caminhos do trio, cópia para .history e .trash, troca de arquivos
 	labels.mjs          tokenização SentencePiece e edição das linhas dos CSVs
 	progress.mjs        clipes concluídos em .progress.json
+	summary.mjs         totais e ranking por pessoa da tela inicial
 	media.mjs           duração e quadros com ffprobe
 	merge.mjs           export, import, status e responsável de cada clipe
 	merge-cli.mjs       npm run baseline, export, import e status
 	rebuild-labels.mjs  npm run labels
 src/
-	App.jsx             interface e fluxo principal
+	App.jsx             interface, fluxo principal e troca entre a tela inicial e o editor
+	Home.jsx            tela inicial com o progresso do dataset e o ranking
+	api.js              chamada à API que devolve a mensagem de erro do servidor
+	percent.js          porcentagem concluída, arredondada para baixo
 	Timeline.jsx        linha do tempo
 	timeline.js         operações de blocos em quadros e timecode
 	transcript.js       remoção das palavras de um trecho cortado

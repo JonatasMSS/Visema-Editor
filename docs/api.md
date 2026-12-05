@@ -39,6 +39,37 @@ O filtro `owner` é aplicado antes de `status` e `query`.
 - `doneCount` e `clipCount` contam os clipes do responsável filtrado, sem `status` e `query`. Sem `owner`, contam o dataset inteiro.
 - `owners` tem uma entrada por pessoa, na ordem de `merge/assignments.json`, e uma entrada `null` quando há clipes sem responsável. Os números ignoram todos os filtros.
 
+## Resumo do progresso
+
+```http
+GET /api/summary
+```
+
+A tela inicial usa esta rota.
+
+```json
+{
+	"total": 2131,
+	"done": 490,
+	"remaining": 1641,
+	"lastWeek": 37,
+	"people": [
+		{"author": "campelo", "total": 477, "done": 210, "lastWeek": 20},
+		{"author": "humberto", "total": 492, "done": 150, "lastWeek": 12},
+		{"author": "jonatas", "total": 475, "done": 130, "lastWeek": 5},
+		{"author": "khatly", "total": 478, "done": 0, "lastWeek": 0}
+	],
+	"unassigned": {"total": 209, "done": 0}
+}
+```
+
+- `total` conta os `.mp4` do dataset, como `GET /api/clips`.
+- `done` conta os clipes marcados em `.progress.json`. Uma marca de clipe que não existe no disco não conta.
+- `remaining` é `total` menos `done`.
+- `lastWeek` conta as marcas com data entre 7 dias antes da consulta e o momento da consulta.
+- `people` tem uma entrada por pessoa de `merge/assignments.json`, mesmo sem nenhum clipe concluído. Cada clipe conta para a pessoa dona da faixa, como no filtro `owner`. A lista vem ordenada por `done`, do maior para o menor, e pelo nome em caso de empate.
+- `unassigned` conta os clipes que nenhuma faixa cobre.
+
 ## Ler um clipe
 
 ```http
