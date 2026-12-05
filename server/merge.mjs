@@ -104,7 +104,7 @@ export async function readAssignments(file) {
   const data = await readJson(file, 'A divisão');
   if (data?.format !== 1 || !Array.isArray(data.assignments)) throw new Error(`A divisão ${file} tem formato desconhecido.`);
   for (const range of data.assignments) {
-    if (!authorPattern.test(range?.author) || !idPattern.test(range.from) || !idPattern.test(range.to)
+    if (typeof range?.author !== 'string' || !authorPattern.test(range.author) || !idPattern.test(range.from) || !idPattern.test(range.to)
       || clipNumber(range.from) > clipNumber(range.to)) {
       throw new Error(`Faixa inválida em ${file}: ${JSON.stringify(range)}.`);
     }

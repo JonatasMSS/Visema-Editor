@@ -91,7 +91,7 @@ function App() {
 
   // Recargas disparadas depois de um await usam os filtros e a seleção da tela, não os da renderização que as iniciou.
   const latest = useRef({});
-  latest.current = {search, statusFilter, ownerFilter, selected, dirty};
+  latest.current = {search, statusFilter, ownerFilter, selected, dirty, page: library.page};
   const libraryRequest = useRef(0);
 
   const rememberOwner = (owner) => {
@@ -323,7 +323,7 @@ function App() {
         ? {type: 'error', text: `Vídeo, áudio e texto salvos.${LABELS_MISSING}`}
         : {type: 'success', text: 'Vídeo, áudio, texto e labels salvos.'});
       setRevision((value) => value + 1);
-      loadLibrary(library.page);
+      loadLibrary(latest.current.page);
     } catch (error) { setNotice({type: 'error', text: error.message}); }
     finally { setSaving(false); }
   };
@@ -342,9 +342,11 @@ function App() {
       setNotice(result.labels === 'missing'
         ? {type: 'error', text: `${removed}${LABELS_MISSING}`}
         : {type: 'success', text: `${removed} A linha do CSV de labels também foi removida.`});
-      setClip(null);
-      setSelected(neighbor?.id ?? null);
-      await loadLibrary(library.page);
+      if (latest.current.selected === clip.id) {
+        setClip(null);
+        setSelected(neighbor?.id ?? null);
+      }
+      await loadLibrary(latest.current.page);
     } catch (error) { setNotice({type: 'error', text: error.message}); }
     finally { setSaving(false); }
   };
@@ -360,7 +362,7 @@ function App() {
       });
       setClip((value) => value?.id === result.id ? {...value, done: result.done, doneAt: result.doneAt} : value);
       setNotice({type: 'success', text: done ? `${clip.id} marcado como concluído.` : `${clip.id} voltou para os pendentes.`});
-      await loadLibrary(library.page);
+      await loadLibrary(latest.current.page);
     } catch (error) { setNotice({type: 'error', text: error.message}); }
     finally { setMarking(false); }
   };
